@@ -8,8 +8,8 @@ See [AGENTS.md](./AGENTS.md) for full architecture details, rules, and always-on
 
 ## Current Status
 
-- **Active Phase:** Step 6 — Decide whether to keep Projectivy Launcher or build custom lightweight home screen (and turn off Wireless Debugging once done)
-- **Hardware Return Deadline:** Jan 31
+- **Active Phase:** Complete! (Steps 1–6 all passed & verified; ready for daily use and cloud-only Antigravity dev)
+- **Hardware Return Deadline:** Jan 31 *(Onn 4K Plus confirmed **KEEP**)*
 
 ### Build Progress
 - [x] **Step 1:** Basic setup (Wi-Fi on same LAN, Onn updated to Android TV OS 14, LG SIMPLINK + Turn on via Wi-Fi ON, Onn HDMI-CEC ON, Developer Mode + Wireless Debugging ON)
@@ -17,7 +17,7 @@ See [AGENTS.md](./AGENTS.md) for full architecture details, rules, and always-on
 - [x] **Step 3:** Tiny Onn test app — all feasibility tests (3a, 3b, 3c + Jellyfin) passed & visually confirmed on TV
 - [x] **Step 4:** Pass/fail review — **GO** to keep Onn 4K Plus and proceed to Step 5
 - [x] **Step 5:** Cloudflare Workers + Durable Objects (`TvHub`) iPhone PWA remote deployed (`cloud-remote/`), secured with Cloudflare secrets, connected to Onn over persistent `wss://`, and verified working end-to-end from iPhone
-- [ ] **Step 6:** Build custom lightweight home screen (or keep Projectivy if good enough) & turn off Wireless Debugging
+- [x] **Step 6:** Custom lightweight **TV Freedom** home screen built & installed on Onn (adapted from `free-my-tv`, MIT License — see [NOTICE](./NOTICE)), with cloud-synced apps, live dynamic LG HDMI inputs, local offline cache, safe Accessibility Home interception (`launcherx` untouched), and GitHub Actions CI for future cloud-only deploys of `cloud-remote/`
 
 ### Phase 3 Pass/Fail Test Checklist
 - [x] **3a — Connection & Wake:** **PASS** — Foreground service + partial WakeLock + Wi-Fi lock stayed connected with zero drops through 2-minute TV standby/Onn sleep (`ping` 10 ms while `isInteractive=false`), 60s on `HDMI_1` (`ping` 7 ms while Onn slept), and auto-reconnected after full cold reboot (`BootReceiver`) without ADB.
