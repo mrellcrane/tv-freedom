@@ -9,6 +9,7 @@ import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
+import android.graphics.Outline;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -19,6 +20,7 @@ import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewOutlineProvider;
 import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -279,8 +281,8 @@ public final class MainActivity extends Activity {
         utilRow.setClipToPadding(false);
 
         utilRow.addView(makeUtilityButton("↻  Refresh Inputs", () -> {
-            startAgent(AgentService.ACTION_REFRESH_INPUTS);
-            Toast.makeText(this, "Refreshing LG HDMI inputs…", Toast.LENGTH_SHORT).show();
+            startAgent(AgentService.isLgReady() ? AgentService.ACTION_REFRESH_INPUTS : AgentService.ACTION_CONNECT_LG);
+            Toast.makeText(this, "Syncing LG HDMI inputs…", Toast.LENGTH_SHORT).show();
         }));
         utilRow.addView(makeUtilityButton("⊞  All Apps", this::showAllAppsDialog));
         utilRow.addView(makeUtilityButton("⚙  TV Settings", () -> {
@@ -350,7 +352,8 @@ public final class MainActivity extends Activity {
         rebuildInputCards(cfgJson, inputsJson, onnInputId);
 
         if (getCurrentFocus() == null && appsRow.getChildCount() > 0) {
-            appsRow.getChildAt(0).requestFocus();
+            View first = appsRow.getChildAt(0);
+            first.post(first::requestFocus);
         }
     }
 
@@ -368,9 +371,9 @@ public final class MainActivity extends Activity {
         inputsRow.removeAllViews();
 
         if (inputs.isEmpty()) {
-            inputsRow.addView(makeActionInputCard("Refresh LG Inputs", "Tap to sync HDMI devices", () -> {
-                startAgent(AgentService.ACTION_REFRESH_INPUTS);
-                Toast.makeText(this, "Refreshing LG HDMI inputs…", Toast.LENGTH_SHORT).show();
+            inputsRow.addView(makeActionInputCard("Connect / Refresh LG Inputs", "Tap to pair or sync HDMI devices", () -> {
+                startAgent(AgentService.isLgReady() ? AgentService.ACTION_REFRESH_INPUTS : AgentService.ACTION_CONNECT_LG);
+                Toast.makeText(this, "Syncing with LG TV…", Toast.LENGTH_SHORT).show();
             }));
             return;
         }
@@ -411,9 +414,15 @@ public final class MainActivity extends Activity {
         if (banner != null) {
             ImageView iv = new ImageView(this);
             iv.setImageDrawable(banner);
-            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(dp(168), dp(76));
-            ivLp.bottomMargin = dp(8);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setClipToOutline(true);
+            iv.setOutlineProvider(new ViewOutlineProvider() {
+                @Override public void getOutline(View view, Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(12));
+                }
+            });
+            LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(dp(176), dp(82));
+            ivLp.bottomMargin = dp(10);
             iv.setLayoutParams(ivLp);
             inner.addView(iv);
         } else if (icon != null) {
