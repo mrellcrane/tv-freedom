@@ -14,14 +14,14 @@ See [AGENTS.md](./AGENTS.md) for full architecture details, rules, and always-on
 ### Build Progress
 - [x] **Step 1:** Basic setup (Wi-Fi on same LAN, Onn updated to Android TV OS 14, LG SIMPLINK + Turn on via Wi-Fi ON, Onn HDMI-CEC ON, Developer Mode + Wireless Debugging ON)
 - [x] **Step 2:** Projectivy Launcher installed from Play Store, Accessibility Service + Override current launcher ON — confirmed boots into Projectivy and intercepts Home button from other apps after a full restart (`launcherx` untouched)
-- [x] **Step 3:** Tiny Onn test app — feasibility tests completed (see checklist & verified notes below; awaiting user visual confirmation & Step 4 go/no-go)
+- [x] **Step 3:** Tiny Onn test app — all feasibility tests (3a, 3b, 3c + Jellyfin) passed & visually confirmed on TV (ready for Step 4 go/no-go review)
 - [ ] **Step 4:** Pass/fail review before Jan 31 return deadline
 - [ ] **Step 5:** Build Cloudflare Workers remote and connect to the Onn app
 - [ ] **Step 6:** Build custom lightweight home screen (or keep Projectivy if good enough)
 
 ### Phase 3 Pass/Fail Test Checklist
 - [x] **3a — Connection & Wake:** **PASS** — Foreground service + partial WakeLock + Wi-Fi lock stayed connected with zero drops through 2-minute TV standby/Onn sleep (`ping` 10 ms while `isInteractive=false`), 60s on `HDMI_1` (`ping` 7 ms while Onn slept), and auto-reconnected after full cold reboot (`BootReceiver`) without ADB.
-- [x] **3b — Input Control:** **PASS (via Android 14 AccessibilityService; localhost ATVRP v2 blocked)** — `com.google.android.tv.remote.service` v7.1 blocks control connections to `127.0.0.1:6466` / self-IP, **but** Android 14 `AccessibilityService` (`GLOBAL_ACTION_DPAD_*`, `BACK`, `HOME`) + `AudioManager` media playback (`PLAY_PAUSE`) + background app launching (`YouTube`, `Spotify`) passed across apps (6–32 ms) and survived a full reboot with zero root and zero ADB. *(Note: Jellyfin app is not yet installed on the Onn.)*
+- [x] **3b — Input Control:** **PASS (via Android 14 AccessibilityService; localhost ATVRP v2 blocked)** — `com.google.android.tv.remote.service` v7.1 blocks control connections to `127.0.0.1:6466` / self-IP, **but** Android 14 `AccessibilityService` (`GLOBAL_ACTION_DPAD_*`, `BACK`, `HOME`) + `AudioManager` media playback (`PLAY_PAUSE`) + background app launching (`Jellyfin`, `YouTube`, `Spotify`) passed across all 3 core apps + Projectivy (6–56 ms) and survived a full reboot with zero root and zero ADB.
 - [x] **3c — LG TV Control (Pairing & Inputs):** **PASS** — Paired over `wss://10.0.0.88:3001` using an unsigned webOS 22+ manifest (required to avoid `403 blacklisted certificate`), saved reusable `client-key` (auto-reconnected after reboot with no prompt), listed live dynamic HDMI inputs (`HDMI_1` = `Switch2 Game Console`, `HDMI_2` = `Onn OTT`), and switched inputs cleanly.
 - [x] **3c — LG TV Control (Audio):** **PASS** — Volume up/down (`16 -> 17 -> 16`), read volume, and mute/unmute all succeeded in 27–72 ms.
 - [x] **3c — LG TV Control (Power):** **PASS (via HDMI-CEC SIMPLINK; Wi-Fi WOL did not wake)** — `ssap://system/turnOff` powered off the TV (and slept the Onn via CEC). Waking the Onn (`wake_screen`) powered the LG TV back on via HDMI-CEC SIMPLINK 2/2 times (including from 2.5-minute standby). Standalone Wi-Fi Wake-on-LAN (`wake_wol`) did not wake the TV over Wi-Fi.

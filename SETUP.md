@@ -62,7 +62,9 @@ This file records verified device details, network baseline info, settings chang
   - Disable Projectivy's Accessibility Service (`Settings → System → Accessibility → Services → Projectivy Launcher → Disable`) or uninstall Projectivy Launcher under `Settings → Apps`. Stock Google TV returns immediately.
 
 ### Step 3 Changes & Verified Results (Feasibility Test — PASSED)
-- **Installed:** `com.tvfreedom.testapp` (`TvFreedomTest.apk`, GitHub Actions run `52402859311`, commit `09d5227`) on Onn 4K Plus.
+- **Installed:**
+  - `com.tvfreedom.testapp` (`TvFreedomTest.apk`, GitHub Actions run `52402859311`, commit `09d5227`) on Onn 4K Plus.
+  - Official **Jellyfin for Android TV** (`org.jellyfin.androidtv` `v0.20.3` from `jellyfin/jellyfin-androidtv` GitHub Releases).
 - **Settings changed on Onn:**
   - Appended `com.tvfreedom.testapp/com.tvfreedom.testapp.RemoteAccessibilityService` to `secure enabled_accessibility_services` alongside Projectivy (`com.spocky.projengmenu/com.spocky.projengmenu.services.ProjectivyAccessibilityService`).
   - Backed-up pre-Step-3 value of `enabled_accessibility_services`:
@@ -73,7 +75,8 @@ This file records verified device details, network baseline info, settings chang
     - `com.google.android.tv.remote.service` (`v7.1.1035172387`) allows pairing on `127.0.0.1:6467` (PIN succeeded and stored cert), **but drops all control connections on port `6466` from the Onn itself** (`127.0.0.1`, `10.0.0.35`, `::1`) immediately after `accept()`. External LAN peers (`10.0.0.159`) are accepted.
     - **Verified working replacement (zero root, zero ADB):** Android 14 `AccessibilityService.performGlobalAction()` with `GLOBAL_ACTION_DPAD_UP/DOWN/LEFT/RIGHT/CENTER` (API 33+), `GLOBAL_ACTION_BACK`, and `GLOBAL_ACTION_HOME`, plus `AudioManager.dispatchMediaKeyEvent(KEYCODE_MEDIA_PLAY_PAUSE)`. Confirmed pixel-exact D-pad/OK/Back/Home movement across Projectivy, YouTube (`com.google.android.youtube.tv`), and Spotify (`com.spotify.tv.android`) in 6–15 ms.
     - Launching apps from the background foreground service is blocked by Android 14 Background Activity Launch (BAL) restrictions *unless* launched from the `AccessibilityService` context — confirmed `YouTube → Spotify → Home` switches cleanly in 22–32 ms via `RemoteAccessibilityService`.
-    - Note: `org.jellyfin.androidtv` is not yet installed on the Onn.
+    - Verified `launch_app` (`org.jellyfin.androidtv`, 56 ms) + `DPAD_CENTER` (9 ms), `BACK` (10 ms), and `HOME` (9 ms, returning to Projectivy) inside Jellyfin as well.
+    - User visually confirmed TV power off/on via CEC, HDMI input switching, and Projectivy Launcher active after reboot.
   - **3c (LG 65UQ8000AUB webOS SSAP):**
     - Uses **`wss://10.0.0.88:3001`** (self-signed LAN TLS).
     - Firmware **blacklists** the legacy 2014 `test-signing-cert` `signed`/`signatures` manifest (`403 Pairing rejected: blacklisted certificate detected`). Sending a clean **unsigned manifest** with `pairingType: "PROMPT"` pairs cleanly and returns a reusable `client-key` (auto-reconnected after power cycles and full Onn reboot with no prompt).
