@@ -8,7 +8,6 @@ import java.io.OutputStream;
 import java.math.BigInteger;
 import java.net.InetSocketAddress;
 import java.security.GeneralSecurityException;
-import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.security.cert.Certificate;
@@ -20,10 +19,15 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import javax.net.ssl.KeyManagerFactory;
+import java.net.Socket;
+import java.security.Principal;
+import java.security.PrivateKey;
+import javax.net.ssl.KeyManager;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509ExtendedKeyManager;
 import javax.net.ssl.X509TrustManager;
 
 /**
@@ -64,7 +68,7 @@ public final class AtvRemoteClient {
     private static final String HOST = "127.0.0.1";
     private static final int CONTROL_PORT = 6466;
     private static final int PAIRING_PORT = 6467;
-    private static final int FEATURES_WANTED = 1 | 2 | 32 | 64; // PING | KEY | POWER | VOLUME
+    private static final int FEATURES_WANTED = 1 | 2 | 32 | 64 | 512; // PING | KEY | POWER | VOLUME | APP_LINK
 
     private final File certDir;
     private final Events events;
@@ -102,10 +106,19 @@ public final class AtvRemoteClient {
 
     private SSLContext buildSslContext() throws IOException, GeneralSecurityException {
         SelfSignedCert cert = ensureCert();
-        char[] pw = "tvf".toCharArray();
-        KeyStore ks = cert.toKeyStore(pw);
-        KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-        kmf.init(ks, pw);
+        X509Certificate[] chain = new X509Certificate[]{cert.certificate};
+
+        // Always present our client certificate regardless of server CertificateRequest issuers list
+        // (default Android/Conscrypt KeyManagerFactory filters self-signed certs when issuers is non-empty).
+        X509ExtendedKeyManager km = new X509ExtendedKeyManager() {
+            @Override public String[] getClientAliases(String keyType, Principal[] issuers) { return new String[]{"client"}; }
+            @Override public String chooseClientAlias(String[] keyType, Principal[] issuers, Socket socket) { return "client"; }
+            @Override public String chooseEngineClientAlias(String[] keyType, Principal[] issuers, SSLEngine engine) { return "client"; }
+            @Override public String[] getServerAliases(String keyType, Principal[] issuers) { return new String[0]; }
+            @Override public String chooseServerAlias(String keyType, Principal[] issuers, Socket socket) { return null; }
+            @Override public X509Certificate[] getCertificateChain(String alias) { return chain; }
+            @Override public PrivateKey getPrivateKey(String alias) { return cert.privateKey; }
+        };
 
         // Localhost 127.0.0.1 Android TV Remote Service uses a device self-signed cert.
         TrustManager[] tm = new TrustManager[]{new X509TrustManager() {
@@ -115,7 +128,7 @@ public final class AtvRemoteClient {
         }};
 
         SSLContext ctx = SSLContext.getInstance("TLS");
-        ctx.init(kmf.getKeyManagers(), tm, new SecureRandom());
+        ctx.init(new KeyManager[]{km}, tm, new SecureRandom());
         return ctx;
     }
 
@@ -125,68 +138,78 @@ public final class AtvRemoteClient {
         updateState("pairing_connecting", false);
         events.onLog("ATVRP: connecting to " + HOST + ":" + PAIRING_PORT + " for pairing...");
 
-        SSLContext ctx = buildSslContext();
-        SSLSocket sock = (SSLSocket) ctx.getSocketFactory().createSocket();
-        sock.connect(new InetSocketAddress(HOST, PAIRING_PORT), 6000);
-        sock.setSoTimeout(10000);
-        sock.startHandshake();
+        SSLSocket sock = null;
+        try {
+            SSLContext ctx = buildSslContext();
+            sock = (SSLSocket) ctx.getSocketFactory().createSocket();
+            sock.connect(new InetSocketAddress(HOST, PAIRING_PORT), 6000);
+            sock.setSoTimeout(10000);
+            sock.startHandshake();
 
-        Certificate[] peers = sock.getSession().getPeerCertificates();
-        if (peers == null || peers.length == 0 || !(peers[0] instanceof X509Certificate)) {
-            sock.close();
-            throw new IOException("No peer X.509 certificate from Android TV Remote Service");
+            Certificate[] peers = sock.getSession().getPeerCertificates();
+            if (peers == null || peers.length == 0 || !(peers[0] instanceof X509Certificate)) {
+                throw new IOException("No peer X.509 certificate from Android TV Remote Service");
+            }
+            pairingServerCert = (X509Certificate) peers[0];
+            pairingSocket = sock;
+
+            OutputStream out = sock.getOutputStream();
+            InputStream in = new BufferedInputStream(sock.getInputStream());
+
+            // 1. PairingRequest
+            ProtoWire.Writer req = new ProtoWire.Writer()
+                    .varint(1, 2)
+                    .varint(2, 200)
+                    .message(10, new ProtoWire.Writer()
+                            .string(1, "atvremote")
+                            .string(2, "TV Freedom"));
+            ProtoWire.writeDelimited(out, req.toByteArray());
+
+            List<ProtoWire.Field> ack = readPairingMessage(in);
+            if (ProtoWire.findFirst(ack, 11) == null) {
+                throw new IOException("Expected pairing_request_ack");
+            }
+
+            // 2. Options
+            ProtoWire.Writer enc = new ProtoWire.Writer().varint(1, 3).varint(2, 6);
+            ProtoWire.Writer opt = new ProtoWire.Writer()
+                    .varint(1, 2)
+                    .varint(2, 200)
+                    .message(20, new ProtoWire.Writer()
+                            .message(1, enc)
+                            .varint(3, 1));
+            ProtoWire.writeDelimited(out, opt.toByteArray());
+
+            List<ProtoWire.Field> serverOpt = readPairingMessage(in);
+            if (ProtoWire.findFirst(serverOpt, 20) == null) {
+                throw new IOException("Expected server options");
+            }
+
+            // 3. Configuration
+            ProtoWire.Writer cfg = new ProtoWire.Writer()
+                    .varint(1, 2)
+                    .varint(2, 200)
+                    .message(30, new ProtoWire.Writer()
+                            .message(1, new ProtoWire.Writer().varint(1, 3).varint(2, 6))
+                            .varint(2, 1));
+            ProtoWire.writeDelimited(out, cfg.toByteArray());
+
+            List<ProtoWire.Field> cfgAck = readPairingMessage(in);
+            if (ProtoWire.findFirst(cfgAck, 31) == null) {
+                throw new IOException("Expected configuration_ack");
+            }
+
+            updateState("pairing_waiting_pin", false);
+            events.onLog("ATVRP: PIN should now be visible on TV screen! Submit the 6-char hex PIN.");
+        } catch (Exception e) {
+            if (sock != null) {
+                try { sock.close(); } catch (IOException ignored) {}
+            }
+            pairingSocket = null;
+            pairingServerCert = null;
+            updateState("disconnected", false);
+            throw e;
         }
-        pairingServerCert = (X509Certificate) peers[0];
-        pairingSocket = sock;
-
-        OutputStream out = sock.getOutputStream();
-        InputStream in = new BufferedInputStream(sock.getInputStream());
-
-        // 1. PairingRequest
-        ProtoWire.Writer req = new ProtoWire.Writer()
-                .varint(1, 2)
-                .varint(2, 200)
-                .message(10, new ProtoWire.Writer()
-                        .string(1, "atvremote")
-                        .string(2, "TV Freedom"));
-        ProtoWire.writeDelimited(out, req.toByteArray());
-
-        List<ProtoWire.Field> ack = readPairingMessage(in);
-        if (ProtoWire.findFirst(ack, 11) == null) {
-            throw new IOException("Expected pairing_request_ack");
-        }
-
-        // 2. Options
-        ProtoWire.Writer enc = new ProtoWire.Writer().varint(1, 3).varint(2, 6);
-        ProtoWire.Writer opt = new ProtoWire.Writer()
-                .varint(1, 2)
-                .varint(2, 200)
-                .message(20, new ProtoWire.Writer()
-                        .message(1, enc)
-                        .varint(3, 1));
-        ProtoWire.writeDelimited(out, opt.toByteArray());
-
-        List<ProtoWire.Field> serverOpt = readPairingMessage(in);
-        if (ProtoWire.findFirst(serverOpt, 20) == null) {
-            throw new IOException("Expected server options");
-        }
-
-        // 3. Configuration
-        ProtoWire.Writer cfg = new ProtoWire.Writer()
-                .varint(1, 2)
-                .varint(2, 200)
-                .message(30, new ProtoWire.Writer()
-                        .message(1, new ProtoWire.Writer().varint(1, 3).varint(2, 6))
-                        .varint(2, 1));
-        ProtoWire.writeDelimited(out, cfg.toByteArray());
-
-        List<ProtoWire.Field> cfgAck = readPairingMessage(in);
-        if (ProtoWire.findFirst(cfgAck, 31) == null) {
-            throw new IOException("Expected configuration_ack");
-        }
-
-        updateState("pairing_waiting_pin", false);
-        events.onLog("ATVRP: PIN should now be visible on TV screen! Submit the 6-char hex PIN.");
     }
 
     /** Step 2 of pairing: compute SHA-256 challenge and submit 6-char hex PIN. */
@@ -219,7 +242,8 @@ public final class AtvRemoteClient {
         }
 
         closePairing();
-        events.onLog("ATVRP: Pairing SUCCEEDED! Connecting control channel on port " + CONTROL_PORT + "...");
+        events.onLog("ATVRP: Pairing SUCCEEDED! Waiting briefly then connecting control channel on port " + CONTROL_PORT + "...");
+        Thread.sleep(600);
         connectControl();
     }
 
@@ -280,19 +304,32 @@ public final class AtvRemoteClient {
         updateState("connecting", false);
         events.onLog("ATVRP: connecting control channel " + HOST + ":" + CONTROL_PORT + "...");
 
-        SSLContext ctx = buildSslContext();
-        SSLSocket sock = (SSLSocket) ctx.getSocketFactory().createSocket();
-        sock.connect(new InetSocketAddress(HOST, CONTROL_PORT), 6000);
-        sock.setSoTimeout(8000);
-        sock.startHandshake();
-        sock.setSoTimeout(0);
-        sock.setTcpNoDelay(true);
-        sock.setKeepAlive(true);
+        SSLSocket sock = null;
+        try {
+            SSLContext ctx = buildSslContext();
+            sock = (SSLSocket) ctx.getSocketFactory().createSocket();
+            sock.connect(new InetSocketAddress(HOST, CONTROL_PORT), 6000);
+            sock.setSoTimeout(8000);
+            sock.startHandshake();
+            Certificate[] localSent = sock.getSession().getLocalCertificates();
+            events.onLog("ATVRP: TLS handshake OK (" + sock.getSession().getProtocol()
+                    + ", clientCertSent=" + (localSent != null && localSent.length > 0) + ")");
+            sock.setSoTimeout(0);
+            sock.setTcpNoDelay(true);
+            sock.setKeepAlive(true);
+        } catch (Exception e) {
+            if (sock != null) {
+                try { sock.close(); } catch (IOException ignored) {}
+            }
+            updateState("disconnected", false);
+            throw e;
+        }
 
         this.controlSocket = sock;
         this.controlOut = sock.getOutputStream();
 
-        Thread reader = new Thread(() -> controlReadLoop(sock), "atvrp-control");
+        SSLSocket activeSock = sock;
+        Thread reader = new Thread(() -> controlReadLoop(activeSock), "atvrp-control");
         reader.setDaemon(true);
         reader.start();
     }
@@ -394,6 +431,15 @@ public final class AtvRemoteClient {
                 .message(10, new ProtoWire.Writer()
                         .varint(1, keyCode)
                         .varint(2, 3)); // SHORT
+        sendControlMessage(msg.toByteArray());
+    }
+
+    public void sendLaunchAppLink(String appLink) throws IOException {
+        if (!isReady()) {
+            throw new IOException("ATVRP control channel not connected (state=" + state + ")");
+        }
+        ProtoWire.Writer msg = new ProtoWire.Writer()
+                .message(90, new ProtoWire.Writer().string(1, appLink));
         sendControlMessage(msg.toByteArray());
     }
 

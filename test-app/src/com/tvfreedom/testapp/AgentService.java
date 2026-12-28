@@ -562,6 +562,22 @@ public final class AgentService extends Service {
     private String launchAllowlistedApp(String appKey) {
         String[] pkgs = ALLOWED_APPS.get(appKey);
         if (pkgs == null) throw new IllegalArgumentException("App not allowlisted: " + appKey);
+
+        // Try ATVRP v2 app link first for supported streaming apps (bypasses Android 14 background activity restrictions)
+        if (atvClient != null && atvClient.isReady()) {
+            String link = null;
+            if ("youtube".equals(appKey)) link = "https://www.youtube.com";
+            else if ("spotify".equals(appKey)) link = "https://open.spotify.com";
+            if (link != null) {
+                try {
+                    atvClient.sendLaunchAppLink(link);
+                    return appKey + " (via ATVRP app_link)";
+                } catch (Exception e) {
+                    log("ATVRP app_link failed, falling back to Intent: " + e.getMessage());
+                }
+            }
+        }
+
         PackageManager pm = getPackageManager();
         for (String pkg : pkgs) {
             Intent i = pm.getLeanbackLaunchIntentForPackage(pkg);
