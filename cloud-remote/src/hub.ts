@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { TV_HOME_VERSION } from "./tv-home";
 
 export interface AppShortcut {
   id: string;
@@ -51,6 +52,7 @@ const ALLOWED_COMMANDS = new Set([
   "wake_wol",
   "wake_all",
   "sync_config",
+  "reload_tv_home",
 ]);
 
 const ALLOWED_KEYS = new Set([
@@ -282,7 +284,7 @@ export class TvHub extends DurableObject<Env> {
         JSON.stringify({
           id: `cfg_${Date.now().toString(36)}`,
           cmd: "sync_config",
-          args: config,
+          args: { ...config, tvHomeVersion: TV_HOME_VERSION },
         })
       );
     } catch {
@@ -315,7 +317,7 @@ export class TvHub extends DurableObject<Env> {
       await this.appendLog(`[${new Date().toISOString().slice(11, 19)}] CLOUD: Onn connected`);
       const cfg = await this.loadConfig();
       try {
-        server.send(JSON.stringify({ id: "cfg_init", cmd: "sync_config", args: cfg }));
+        server.send(JSON.stringify({ id: "cfg_init", cmd: "sync_config", args: { ...cfg, tvHomeVersion: TV_HOME_VERSION } }));
       } catch {
         // ignore
       }
@@ -435,6 +437,12 @@ export class TvHub extends DurableObject<Env> {
         this.ctx.storage.put("lastHeartbeat", msg),
         this.ctx.storage.put("lastHeartbeatAt", Date.now()),
       ]);
+      // Auto-push updated TV Home UI version after a Cloudflare Worker deploy!
+      const reportedVer = typeof msg.tvHomeVersion === "string" ? msg.tvHomeVersion : "";
+      if (reportedVer && reportedVer !== TV_HOME_VERSION) {
+        const cfg = await this.loadConfig();
+        await this.pushConfigToOnn(cfg);
+      }
       this.broadcastUi({ type: "heartbeat", heartbeat: msg, onnConnected: true });
       return;
     }

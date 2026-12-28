@@ -2,6 +2,7 @@ package com.tvfreedom.testapp;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import java.io.File;
 
 /** Private on-device storage for runtime test configuration and LG client-key (nothing hardcoded). */
 public final class Prefs {
@@ -40,4 +41,11 @@ public final class Prefs {
 
     public static boolean getOverrideHome(Context ctx) { return sp(ctx).getBoolean("override_home", true); }
     public static void setOverrideHome(Context ctx, boolean v) { sp(ctx).edit().putBoolean("override_home", v).apply(); }
+
+    public static String getTvHomeVersion(Context ctx) { return sp(ctx).getString("tv_home_version", ""); }
+    public static void setTvHomeVersion(Context ctx, String v) { sp(ctx).edit().putString("tv_home_version", v == null ? "" : v.trim()).apply(); }
+
+    public static File getTvHomeCacheFile(Context ctx) {
+        return new File(ctx.getApplicationContext().getFilesDir(), "tv_home.html");
+    }
 }

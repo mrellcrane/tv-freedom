@@ -526,8 +526,9 @@ export function renderAppHtml(authenticated: boolean): string {
       </div>
 
       <div class="setting-block">
-        <h3>Session</h3>
+        <h3>TV Home Screen &amp; Session</h3>
         <div id="diagText" class="small">Status: —</div>
+        <button class="primary" style="height:40px;" onclick="sendCmd('reload_tv_home')">↻ Reload TV Home UI</button>
         <button class="power-off" style="height:40px;" onclick="logout()">Sign Out</button>
       </div>
     </div>

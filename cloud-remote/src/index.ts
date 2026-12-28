@@ -1,5 +1,6 @@
 import { clearSessionCookie, createSessionCookie, timingSafeEqualStr, verifySession } from "./auth";
 import { Env, TvHub } from "./hub";
+import { TV_HOME_HTML, TV_HOME_VERSION } from "./tv-home";
 import { ICON_SVG, MANIFEST_JSON, renderAppHtml } from "./ui";
 
 export { TvHub };
@@ -77,6 +78,20 @@ export default {
         headers: {
           ...securityHeaders("application/json"),
           "Set-Cookie": clearSessionCookie(isHttps),
+        },
+      });
+    }
+
+    // Authenticated cloud-served TV Home Screen HTML (fetched & cached offline by Onn)
+    if (request.method === "GET" && path === "/tv-home") {
+      const auth = request.headers.get("Authorization") || "";
+      if (!auth.startsWith("Bearer ") || !(await timingSafeEqualStr(auth.slice(7).trim(), env.DEVICE_TOKEN))) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+      return new Response(TV_HOME_HTML, {
+        headers: {
+          ...securityHeaders("text/html; charset=utf-8"),
+          "X-Tv-Home-Version": TV_HOME_VERSION,
         },
       });
     }

@@ -20,8 +20,14 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.KeyEvent;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
 import java.net.URI;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -55,6 +61,8 @@ public final class AgentService extends Service {
 
     public static final String ACTION_RECONNECT = "com.tvfreedom.testapp.RECONNECT";
     public static final String ACTION_UI_UPDATE = "com.tvfreedom.testapp.UI_UPDATE";
+    public static final String ACTION_TV_HOME_UPDATED = "com.tvfreedom.testapp.TV_HOME_UPDATED";
+    public static final String ACTION_RELOAD_TV_HOME = "com.tvfreedom.testapp.RELOAD_TV_HOME";
     public static final String ACTION_SWITCH_INPUT = "com.tvfreedom.testapp.SWITCH_INPUT";
     public static final String ACTION_REFRESH_INPUTS = "com.tvfreedom.testapp.REFRESH_INPUTS";
     public static final String ACTION_CONNECT_LG = "com.tvfreedom.testapp.CONNECT_LG";
@@ -118,6 +126,10 @@ public final class AgentService extends Service {
 
     public static boolean isLgReady() {
         return "registered".equals(lastLgState);
+    }
+
+    public static String getLastLgState() {
+        return lastLgState;
     }
 
     @Override
@@ -203,6 +215,8 @@ public final class AgentService extends Service {
                 }
             } else if (ACTION_REFRESH_INPUTS.equals(action)) {
                 cmdExec.submit(this::refreshAndCacheLgInputsQuietly);
+            } else if (ACTION_RELOAD_TV_HOME.equals(action)) {
+                cmdExec.submit(() -> fetchAndCacheTvHome(true));
             } else if (ACTION_CONNECT_LG.equals(action)) {
                 cmdExec.submit(() -> {
                     String ip = Prefs.getLgIp(this);
@@ -327,6 +341,21 @@ public final class AgentService extends Service {
                     log("Relay CONNECTED to " + url);
                     notifyUi();
                     sendHeartbeatNow();
+                    // Now that Wi-Fi is confirmed up, auto-reconnect LG TV if paired & not yet registered
+                    if (lgClient != null && !lgClient.isRegistered()
+                            && !Prefs.getLgIp(AgentService.this).isEmpty()
+                            && !Prefs.getLgClientKey(AgentService.this).isEmpty()) {
+                        cmdExec.submit(() -> {
+                            try {
+                                lgClient.connect(Prefs.getLgIp(AgentService.this), Prefs.getLgClientKey(AgentService.this));
+                            } catch (Exception e) {
+                                log("LG reconnect after cloud connect failed: " + e.getMessage());
+                            }
+                        });
+                    }
+                    if (!Prefs.getTvHomeCacheFile(AgentService.this).isFile()) {
+                        cmdExec.submit(() -> fetchAndCacheTvHome(false));
+                    }
                 }
 
                 @Override public void onMessage(String text) {
@@ -419,6 +448,7 @@ public final class AgentService extends Service {
             hb.put("lgIp", Prefs.getLgIp(this));
             hb.put("lgMacConfigured", !Prefs.getLgMac(this).isEmpty());
             hb.put("lgHasClientKey", !Prefs.getLgClientKey(this).isEmpty());
+            hb.put("tvHomeVersion", Prefs.getTvHomeVersion(this));
             s.sendText(hb.toString());
             notifyUi();
         } catch (Exception e) {
@@ -560,9 +590,20 @@ public final class AgentService extends Service {
                     if (!oid.isEmpty() && oid.matches("^[A-Za-z0-9_.-]{1,64}$")) {
                         Prefs.setOnnInputId(this, oid);
                     }
+                    String remoteUiVer = args.optString("tvHomeVersion", "").trim();
                     log("Synced cloud config locally (" + args.toString().length() + " bytes)");
                     notifyUi();
                     sendReply(id, cmd, true, "Config cached locally", null);
+                    if ((!remoteUiVer.isEmpty() && !remoteUiVer.equals(Prefs.getTvHomeVersion(this)))
+                            || !Prefs.getTvHomeCacheFile(this).isFile()) {
+                        fetchAndCacheTvHome(true);
+                    }
+                    break;
+                }
+                case "reload_tv_home": {
+                    String ver = fetchAndCacheTvHome(true);
+                    sendReply(id, cmd, ver != null, ver != null ? ("Reloaded TV Home " + ver) : null,
+                            ver != null ? null : "Failed to fetch /tv-home from cloud");
                     break;
                 }
                 case "lg_connect": {
@@ -710,6 +751,70 @@ public final class AgentService extends Service {
         JSONArray arr = new JSONArray();
         for (JSONObject o : items) arr.put(o);
         return arr;
+    }
+
+    private String fetchAndCacheTvHome(boolean force) {
+        String relayUrl = Prefs.getRelayUrl(this);
+        String token = Prefs.getRelayToken(this);
+        if (relayUrl.isEmpty() || token.isEmpty()) return null;
+        File cacheFile = Prefs.getTvHomeCacheFile(this);
+        if (!force && cacheFile.isFile()) return Prefs.getTvHomeVersion(this);
+
+        HttpURLConnection conn = null;
+        try {
+            String httpUrl = relayUrl
+                    .replaceFirst("^wss://", "https://")
+                    .replaceFirst("^ws://", "http://")
+                    .replaceFirst("/onn$", "/tv-home");
+            if (!httpUrl.endsWith("/tv-home")) return null;
+
+            conn = (HttpURLConnection) new URL(httpUrl).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
+            conn.setRequestProperty("Authorization", "Bearer " + token);
+
+            int code = conn.getResponseCode();
+            if (code != 200) {
+                log("TV Home fetch failed: HTTP " + code);
+                return null;
+            }
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            try (InputStream in = conn.getInputStream()) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) >= 0) baos.write(buf, 0, n);
+            }
+            String html = new String(baos.toByteArray(), StandardCharsets.UTF_8);
+            if (!html.contains("<html") || !html.contains("</html>")) {
+                log("TV Home fetch rejected: invalid HTML payload");
+                return null;
+            }
+            String ver = conn.getHeaderField("X-Tv-Home-Version");
+            if (ver == null || ver.trim().isEmpty()) ver = "cached-" + html.length();
+
+            File tmp = new File(cacheFile.getParentFile(), "tv_home.html.tmp");
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(html.getBytes(StandardCharsets.UTF_8));
+            }
+            if (!tmp.renameTo(cacheFile)) {
+                try (FileOutputStream out = new FileOutputStream(cacheFile)) {
+                    out.write(html.getBytes(StandardCharsets.UTF_8));
+                }
+                tmp.delete();
+            }
+            Prefs.setTvHomeVersion(this, ver.trim());
+            log("Cached cloud TV Home UI (" + ver.trim() + ", " + html.length() + " bytes)");
+            Intent i = new Intent(ACTION_TV_HOME_UPDATED);
+            i.setPackage(getPackageName());
+            sendBroadcast(i);
+            return ver.trim();
+        } catch (Exception e) {
+            log("TV Home fetch error: " + e.getMessage());
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     private void cacheInputsFromResponse(JSONObject res) {
