@@ -5,8 +5,12 @@ import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.URI;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -31,11 +35,19 @@ public final class LgTvClient {
         void onResponse(JSONObject msg);
     }
 
+    private static final Set<String> ALLOWED_POINTER_BUTTONS = Collections.unmodifiableSet(
+            new HashSet<>(Arrays.asList(
+                    "UP", "DOWN", "LEFT", "RIGHT", "ENTER", "BACK", "HOME",
+                    "PLAY", "PAUSE", "STOP", "REWIND", "FASTFORWARD",
+                    "VOLUMEUP", "VOLUMEDOWN", "MUTE"
+            )));
+
     private final Events events;
     private final AtomicInteger nextId = new AtomicInteger(1);
     private final Map<String, ResponseCallback> pending = new ConcurrentHashMap<>();
 
     private volatile SimpleWebSocket ws;
+    private volatile SimpleWebSocket pointerWs;
     private volatile String state = "disconnected";
     private volatile String transport = "";
     private volatile boolean registered = false;
@@ -222,9 +234,49 @@ public final class LgTvClient {
         return request("ssap://system/turnOff", null, 5000);
     }
 
+    /** Send a remote button over LG webOS pointer input socket (also tests SIMPLINK CEC forwarding). */
+    public synchronized String sendPointerButton(String rawButton) throws Exception {
+        String btn = rawButton == null ? "" : rawButton.trim().toUpperCase(Locale.US);
+        if (!ALLOWED_POINTER_BUTTONS.contains(btn)) {
+            throw new IllegalArgumentException("LG button not allowlisted: " + btn);
+        }
+        SimpleWebSocket pws = this.pointerWs;
+        if (pws == null || !pws.isOpen()) {
+            JSONObject resp = request("ssap://com.webos.service.networkinput/getPointerInputSocket", null, 6000);
+            JSONObject payload = resp.optJSONObject("payload");
+            String socketPath = payload != null ? payload.optString("socketPath", "") : "";
+            if (socketPath.isEmpty()) {
+                throw new IOException("No socketPath from getPointerInputSocket: " + resp);
+            }
+            events.onLog("LG: connecting pointer socket " + socketPath);
+            SimpleWebSocket next = new SimpleWebSocket(
+                    URI.create(socketPath),
+                    true,
+                    null,
+                    new SimpleWebSocket.Listener() {
+                        @Override public void onOpen() { events.onLog("LG: pointer socket OPEN"); }
+                        @Override public void onMessage(String text) {}
+                        @Override public void onClose(int code, String reason) {
+                            events.onLog("LG: pointer socket closed (" + code + ")");
+                        }
+                        @Override public void onError(Throwable t) {
+                            events.onLog("LG: pointer socket error: " + t.getMessage());
+                        }
+                    });
+            next.connect(5000);
+            this.pointerWs = next;
+            pws = next;
+        }
+        pws.sendText("type:button\nname:" + btn + "\n\n");
+        return "Sent LG button " + btn;
+    }
+
     public synchronized void disconnect() {
         registered = false;
         pending.clear();
+        SimpleWebSocket p = this.pointerWs;
+        this.pointerWs = null;
+        if (p != null) p.close();
         SimpleWebSocket s = this.ws;
         this.ws = null;
         if (s != null) s.close();
@@ -295,23 +347,6 @@ public final class LgTvClient {
             payload.put("client-key", savedClientKey);
         }
 
-        JSONArray signedPerms = new JSONArray(new String[]{
-                "TEST_SECURE", "CONTROL_INPUT_TEXT", "CONTROL_MOUSE_AND_KEYBOARD",
-                "READ_INSTALLED_APPS", "READ_LGE_SDX", "READ_NOTIFICATIONS", "SEARCH",
-                "WRITE_SETTINGS", "WRITE_NOTIFICATION_ALERT", "CONTROL_POWER",
-                "READ_CURRENT_CHANNEL", "READ_RUNNING_APPS", "READ_UPDATE_INFO",
-                "UPDATE_FROM_REMOTE_APP", "READ_LGE_TV_INPUT_EVENTS", "READ_TV_CURRENT_TIME"
-        });
-
-        JSONObject signed = new JSONObject();
-        signed.put("created", "20140509");
-        signed.put("appId", "com.lge.test");
-        signed.put("vendorId", "com.lge");
-        signed.put("localizedAppNames", new JSONObject().put("", "TV Freedom Remote"));
-        signed.put("localizedVendorNames", new JSONObject().put("", "LG Electronics"));
-        signed.put("permissions", signedPerms);
-        signed.put("serial", "2f930e2d2cfe083771f68e4fe7bb07");
-
         JSONArray perms = new JSONArray(new String[]{
                 "LAUNCH", "LAUNCH_WEBAPP", "APP_TO_APP", "CLOSE", "TEST_OPEN", "TEST_PROTECTED",
                 "CONTROL_AUDIO", "CONTROL_DISPLAY", "CONTROL_INPUT_JOYSTICK",
@@ -323,19 +358,11 @@ public final class LgTvClient {
                 "CONTROL_TV_POWER", "CONTROL_WOL"
         });
 
-        JSONObject sig = new JSONObject();
-        sig.put("signatureVersion", 1);
-        sig.put("signature",
-                "eyJhbGdvcml0aG0iOiJSU0EtU0hBMjU2Iiwia2V5SWQiOiJ0ZXN0LXNpZ25pbmctY2VydCIsInNpZ25hdHVyZVZlcnNpb24iOjF9."
-                + "hrVRgjCwXVvE2OOSpDZ58hR+59aFNwYDyjQgKk3auukd7pcegmE2CzPCa0bJ0ZsRAcKkCTJrWo5iDzNhMBWRyaMOv5zWSrthlf7G128qvIlpMT0YNY+"
-                + "n/FaOHE73uLrS/g7swl3/qH/BGFG2Hu4RlL48eb3lLKqTt2xKHdCs6Cd4RMfJPYnzgvI4BNrFUKsjkcu+WD4OO2A27Pq1n50cMchmcaXadJhGrOqH5YmHdOCj5NSHzJYrsW0HPlpuAx/ECMeIZYDh6RMqaFM2DXzdKX9NmmyqzJ3o/0lkk/N97gfVRLW5hA29yeAwaCViZNCP8iC9aO0q9fQojoa7NQnAtw==");
-
+        // Omit legacy 2014 signed/signatures block (blacklisted with 403 on newer LG webOS firmware).
         JSONObject manifest = new JSONObject();
         manifest.put("manifestVersion", 1);
         manifest.put("appVersion", "1.1");
-        manifest.put("signed", signed);
         manifest.put("permissions", perms);
-        manifest.put("signatures", new JSONArray().put(sig));
 
         payload.put("manifest", manifest);
         return payload;

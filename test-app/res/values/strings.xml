@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">TV Freedom Test</string>
+    <string name="a11y_description">Step 3 feasibility test service for Android 14 D-pad, Back, Home, and app launch.</string>
 </resources>

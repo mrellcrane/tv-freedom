@@ -10,12 +10,14 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.media.AudioManager;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.KeyEvent;
 import java.io.File;
 import java.net.URI;
 import java.text.SimpleDateFormat;
@@ -368,6 +370,7 @@ public final class AgentService extends Service {
             hb.put("holdingWakeLock", Prefs.getHoldWakeLock(this));
             hb.put("atvState", atvClient != null ? atvClient.getState() : "none");
             hb.put("atvReady", atvClient != null && atvClient.isReady());
+            hb.put("a11yConnected", RemoteAccessibilityService.isConnected());
             hb.put("lgState", lgClient != null ? lgClient.getState() : "none");
             hb.put("lgRegistered", lgClient != null && lgClient.isRegistered());
             hb.put("lgTransport", lgClient != null ? lgClient.getTransport() : "");
@@ -464,6 +467,31 @@ public final class AgentService extends Service {
                     String key = args.optString("key", "").toUpperCase(Locale.US);
                     atvClient.sendKeyByName(key);
                     sendReply(id, cmd, true, "Sent key " + key, null);
+                    break;
+                }
+                case "a11y_key": {
+                    String key = args.optString("key", "").toUpperCase(Locale.US);
+                    if ("PLAY_PAUSE".equals(key)) {
+                        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+                        if (am == null) throw new IllegalStateException("AudioManager unavailable");
+                        long now = SystemClock.uptimeMillis();
+                        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 0));
+                        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 0));
+                        sendReply(id, cmd, true, "Dispatched media PLAY_PAUSE", null);
+                    } else {
+                        boolean performed = RemoteAccessibilityService.performKey(key);
+                        sendReply(id, cmd, performed, "Accessibility key " + key + " -> " + performed,
+                                performed ? null : "performGlobalAction returned false for " + key);
+                    }
+                    break;
+                }
+                case "a11y_actions": {
+                    sendReply(id, cmd, true, RemoteAccessibilityService.listSystemActions(), null);
+                    break;
+                }
+                case "lg_button": {
+                    String button = args.optString("button", "");
+                    sendReply(id, cmd, true, lgClient.sendPointerButton(button), null);
                     break;
                 }
                 case "launch_app": {
@@ -584,7 +612,9 @@ public final class AgentService extends Service {
             if (i == null) i = pm.getLaunchIntentForPackage(pkg);
             if (i != null) {
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(i);
+                if (!RemoteAccessibilityService.startActivityFromService(i)) {
+                    startActivity(i);
+                }
                 return pkg;
             }
         }
@@ -605,7 +635,9 @@ public final class AgentService extends Service {
         Intent wakeIntent = new Intent(this, MainActivity.class);
         wakeIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         wakeIntent.putExtra("wake_trigger", true);
-        startActivity(wakeIntent);
+        if (!RemoteAccessibilityService.startActivityFromService(wakeIntent)) {
+            startActivity(wakeIntent);
+        }
         log("Triggered Android screen wake + MainActivity (HDMI-CEC One Touch Play)");
         return "Screen wake lock + Activity wake triggered";
     }
