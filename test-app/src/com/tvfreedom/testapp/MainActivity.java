@@ -388,7 +388,7 @@ public final class MainActivity extends Activity {
         card.setFocusable(true);
         card.setFocusableInTouchMode(true);
         card.setClickable(true);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(236), dp(138));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(244), dp(156));
         lp.rightMargin = dp(20);
         card.setLayoutParams(lp);
 
@@ -407,7 +407,7 @@ public final class MainActivity extends Activity {
         LinearLayout inner = new LinearLayout(this);
         inner.setOrientation(LinearLayout.VERTICAL);
         inner.setGravity(Gravity.CENTER);
-        inner.setPadding(dp(16), dp(14), dp(16), dp(14));
+        inner.setPadding(dp(16), dp(12), dp(16), dp(12));
         card.addView(inner, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -421,7 +421,7 @@ public final class MainActivity extends Activity {
                     outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(12));
                 }
             });
-            LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(dp(176), dp(82));
+            LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(dp(180), dp(84));
             ivLp.bottomMargin = dp(10);
             iv.setLayoutParams(ivLp);
             inner.addView(iv);
@@ -458,7 +458,7 @@ public final class MainActivity extends Activity {
         card.setFocusableInTouchMode(true);
         card.setClickable(true);
         card.setPadding(dp(20), dp(16), dp(22), dp(16));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(250), dp(86));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(304), dp(92));
         lp.rightMargin = dp(18);
         card.setLayoutParams(lp);
 
