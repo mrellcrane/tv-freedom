@@ -14,8 +14,11 @@ import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.Map;
+import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
@@ -81,6 +84,12 @@ public final class SimpleWebSocket {
                     ctx.init(null, null, rng);
                 }
                 SSLSocket ssl = (SSLSocket) ctx.getSocketFactory().createSocket();
+                if (!trustSelfSigned && host != null && !host.matches("^\\d{1,3}(\\.\\d{1,3}){3}$") && !host.contains(":")) {
+                    SSLParameters params = ssl.getSSLParameters();
+                    params.setServerNames(Collections.singletonList(new SNIHostName(host)));
+                    params.setEndpointIdentificationAlgorithm("HTTPS");
+                    ssl.setSSLParameters(params);
+                }
                 ssl.connect(new InetSocketAddress(host, port), timeoutMs);
                 ssl.setSoTimeout(timeoutMs);
                 ssl.startHandshake();
@@ -104,9 +113,12 @@ public final class SimpleWebSocket {
         rng.nextBytes(nonce);
         String wsKey = Base64.getEncoder().encodeToString(nonce);
 
+        boolean defaultPort = (tls && port == 443) || (!tls && port == 80);
         StringBuilder req = new StringBuilder();
         req.append("GET ").append(path).append(" HTTP/1.1\r\n");
-        req.append("Host: ").append(host).append(":").append(port).append("\r\n");
+        req.append("Host: ").append(host);
+        if (!defaultPort) req.append(":").append(port);
+        req.append("\r\n");
         req.append("Upgrade: websocket\r\n");
         req.append("Connection: Upgrade\r\n");
         req.append("Sec-WebSocket-Key: ").append(wsKey).append("\r\n");

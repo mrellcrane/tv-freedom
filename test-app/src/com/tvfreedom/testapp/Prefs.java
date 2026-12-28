@@ -28,4 +28,10 @@ public final class Prefs {
 
     public static boolean getHoldWakeLock(Context ctx) { return sp(ctx).getBoolean("hold_wakelock", true); }
     public static void setHoldWakeLock(Context ctx, boolean v) { sp(ctx).edit().putBoolean("hold_wakelock", v).apply(); }
+
+    public static String getOnnInputId(Context ctx) { return sp(ctx).getString("onn_input_id", ""); }
+    public static void setOnnInputId(Context ctx, String v) { sp(ctx).edit().putString("onn_input_id", v == null ? "" : v.trim()).apply(); }
+
+    public static String getCachedConfigJson(Context ctx) { return sp(ctx).getString("cached_config_json", ""); }
+    public static void setCachedConfigJson(Context ctx, String v) { sp(ctx).edit().putString("cached_config_json", v == null ? "" : v).apply(); }
 }

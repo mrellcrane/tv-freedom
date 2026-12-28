@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.media.AudioManager;
 import android.net.wifi.WifiManager;
@@ -16,22 +17,29 @@ import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.KeyEvent;
 import java.io.File;
 import java.net.URI;
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
@@ -161,7 +169,7 @@ public final class AgentService extends Service {
             });
         }
 
-        sched.scheduleWithFixedDelay(this::heartbeatTick, 5, 10, TimeUnit.SECONDS);
+        sched.scheduleWithFixedDelay(this::heartbeatTick, 5, 25, TimeUnit.SECONDS);
         log("AgentService started (API " + Build.VERSION.SDK_INT + ").");
         scheduleRelayConnect(0);
     }
@@ -471,13 +479,14 @@ public final class AgentService extends Service {
                 }
                 case "a11y_key": {
                     String key = args.optString("key", "").toUpperCase(Locale.US);
-                    if ("PLAY_PAUSE".equals(key)) {
+                    int mediaKeyCode = mapMediaKey(key);
+                    if (mediaKeyCode != 0) {
                         AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
                         if (am == null) throw new IllegalStateException("AudioManager unavailable");
                         long now = SystemClock.uptimeMillis();
-                        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 0));
-                        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 0));
-                        sendReply(id, cmd, true, "Dispatched media PLAY_PAUSE", null);
+                        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, mediaKeyCode, 0));
+                        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, mediaKeyCode, 0));
+                        sendReply(id, cmd, true, "Dispatched media " + key, null);
                     } else {
                         boolean performed = RemoteAccessibilityService.performKey(key);
                         sendReply(id, cmd, performed, "Accessibility key " + key + " -> " + performed,
@@ -495,9 +504,30 @@ public final class AgentService extends Service {
                     break;
                 }
                 case "launch_app": {
+                    String pkg = args.optString("pkg", "").trim();
                     String appKey = args.optString("app", "").toLowerCase(Locale.US);
-                    String launched = launchAllowlistedApp(appKey);
+                    String launched = !pkg.isEmpty() ? launchPackageValidated(pkg) : launchAllowlistedApp(appKey);
                     sendReply(id, cmd, true, "Launched " + launched, null);
+                    break;
+                }
+                case "list_apps": {
+                    sendReply(id, cmd, true, listInstalledTvApps(), null);
+                    break;
+                }
+                case "smart_home": {
+                    String requestedInput = args.optString("inputId", "").trim();
+                    String summary = performSmartHome(requestedInput);
+                    sendReply(id, cmd, true, summary, null);
+                    break;
+                }
+                case "sync_config": {
+                    Prefs.setCachedConfigJson(this, args.toString());
+                    String oid = args.optString("onnInputId", "").trim();
+                    if (!oid.isEmpty() && oid.matches("^[A-Za-z0-9_.-]{1,64}$")) {
+                        Prefs.setOnnInputId(this, oid);
+                    }
+                    log("Synced cloud config locally (" + args.toString().length() + " bytes)");
+                    sendReply(id, cmd, true, "Config cached locally", null);
                     break;
                 }
                 case "lg_connect": {
@@ -509,6 +539,7 @@ public final class AgentService extends Service {
                 }
                 case "lg_list_inputs": {
                     JSONObject res = lgClient.listInputs();
+                    autoDetectOnnInputId(res);
                     sendReply(id, cmd, true, res, null);
                     break;
                 }
@@ -585,6 +616,144 @@ public final class AgentService extends Service {
             log("CMD ERR [" + cmd + "]: " + e.getMessage());
             sendReply(id, cmd, false, null, e.getMessage());
         }
+    }
+
+    private static int mapMediaKey(String key) {
+        switch (key) {
+            case "PLAY_PAUSE": return KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+            case "NEXT": return KeyEvent.KEYCODE_MEDIA_NEXT;
+            case "PREVIOUS": return KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+            case "REWIND": return KeyEvent.KEYCODE_MEDIA_REWIND;
+            case "FAST_FORWARD": return KeyEvent.KEYCODE_MEDIA_FAST_FORWARD;
+            case "STOP": return KeyEvent.KEYCODE_MEDIA_STOP;
+            default: return 0;
+        }
+    }
+
+    private String launchPackageValidated(String pkg) {
+        if (!pkg.matches("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$")) {
+            throw new IllegalArgumentException("Invalid package name");
+        }
+        PackageManager pm = getPackageManager();
+        Intent i = pm.getLeanbackLaunchIntentForPackage(pkg);
+        if (i == null) i = pm.getLaunchIntentForPackage(pkg);
+        if (i == null) {
+            throw new IllegalStateException("App not installed on Onn: " + pkg);
+        }
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (!RemoteAccessibilityService.startActivityFromService(i)) {
+            startActivity(i);
+        }
+        return pkg;
+    }
+
+    private JSONArray listInstalledTvApps() throws Exception {
+        PackageManager pm = getPackageManager();
+        Set<String> seen = new HashSet<>();
+        List<JSONObject> items = new ArrayList<>();
+
+        String[] cats = new String[]{Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER};
+        for (String cat : cats) {
+            Intent query = new Intent(Intent.ACTION_MAIN);
+            query.addCategory(cat);
+            List<ResolveInfo> list = pm.queryIntentActivities(query, 0);
+            for (ResolveInfo ri : list) {
+                if (ri.activityInfo == null) continue;
+                String pkg = ri.activityInfo.packageName;
+                if (pkg == null || seen.contains(pkg)) continue;
+                seen.add(pkg);
+                CharSequence lbl = ri.loadLabel(pm);
+                String name = lbl != null ? lbl.toString().trim() : pkg;
+                if (name.isEmpty()) name = pkg;
+                JSONObject o = new JSONObject();
+                o.put("name", name);
+                o.put("pkg", pkg);
+                items.add(o);
+            }
+        }
+        Collections.sort(items, Comparator.comparing(o -> o.optString("name", "").toLowerCase(Locale.US)));
+        JSONArray arr = new JSONArray();
+        for (JSONObject o : items) arr.put(o);
+        return arr;
+    }
+
+    private void autoDetectOnnInputId(JSONObject listInputsResp) {
+        try {
+            if (listInputsResp == null) return;
+            JSONObject payload = listInputsResp.optJSONObject("payload");
+            if (payload == null) return;
+            JSONArray devices = payload.optJSONArray("devices");
+            if (devices == null) return;
+            String deviceName = Settings.Global.getString(getContentResolver(), Settings.Global.DEVICE_NAME);
+            String deviceNameLower = deviceName == null ? "" : deviceName.trim().toLowerCase(Locale.US);
+            for (int i = 0; i < devices.length(); i++) {
+                JSONObject dev = devices.optJSONObject(i);
+                if (dev == null) continue;
+                String id = dev.optString("id", "");
+                String label = dev.optString("label", "").toLowerCase(Locale.US);
+                boolean looksLikeOnn = label.contains("onn");
+                if (!looksLikeOnn) {
+                    JSONArray sub = dev.optJSONArray("subList");
+                    if (sub != null) {
+                        for (int j = 0; j < sub.length(); j++) {
+                            JSONObject s = sub.optJSONObject(j);
+                            if (s == null) continue;
+                            String brand = s.optString("brandName", "").toLowerCase(Locale.US);
+                            String osd = s.optString("osdName", "").toLowerCase(Locale.US);
+                            if (brand.contains("onn") || osd.contains("onn")
+                                    || (!deviceNameLower.isEmpty() && osd.equals(deviceNameLower))) {
+                                looksLikeOnn = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (looksLikeOnn && !id.isEmpty()) {
+                    Prefs.setOnnInputId(this, id);
+                    log("Auto-detected Onn HDMI input: " + id);
+                    return;
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private String performSmartHome(String requestedInputId) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        String targetInput = requestedInputId != null && !requestedInputId.isEmpty()
+                ? requestedInputId
+                : Prefs.getOnnInputId(this);
+
+        if (lgClient != null && lgClient.isRegistered()) {
+            if (targetInput.isEmpty()) {
+                try {
+                    autoDetectOnnInputId(lgClient.listInputs());
+                    targetInput = Prefs.getOnnInputId(this);
+                } catch (Exception ignored) {}
+            }
+            if (!targetInput.isEmpty()) {
+                try {
+                    lgClient.switchInput(targetInput);
+                    sb.append("LG->").append(targetInput).append("; ");
+                } catch (Exception e) {
+                    sb.append("LG switch err: ").append(e.getMessage()).append("; ");
+                }
+            }
+        }
+
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        if (pm != null && !pm.isInteractive()) {
+            triggerAndroidScreenWake();
+            sb.append("Woke Onn; ");
+            try { Thread.sleep(350); } catch (InterruptedException ignored) {}
+        }
+
+        if (RemoteAccessibilityService.isConnected()) {
+            boolean ok = RemoteAccessibilityService.performKey("HOME");
+            sb.append("HOME=").append(ok);
+        } else {
+            sb.append("HOME skipped (Accessibility not connected)");
+        }
+        return sb.toString();
     }
 
     private String launchAllowlistedApp(String appKey) {

@@ -1,0 +1,505 @@
+import { DurableObject } from "cloudflare:workers";
+
+export interface AppShortcut {
+  id: string;
+  name: string;
+  pkg: string;
+  color: string;
+}
+
+export interface InstalledApp {
+  name: string;
+  pkg: string;
+}
+
+export interface RemoteConfig {
+  apps: AppShortcut[];
+  inputLabels: Record<string, string>;
+  onnInputId: string;
+}
+
+export interface Env {
+  TV_HUB: DurableObjectNamespace<TvHub>;
+  REMOTE_PASSWORD: string;
+  DEVICE_TOKEN: string;
+  SESSION_SECRET: string;
+}
+
+const DEFAULT_APPS: AppShortcut[] = [
+  { id: "jellyfin", name: "Jellyfin", pkg: "org.jellyfin.androidtv", color: "#7c3aed" },
+  { id: "youtube", name: "YouTube", pkg: "com.google.android.youtube.tv", color: "#dc2626" },
+  { id: "spotify", name: "Spotify", pkg: "com.spotify.tv.android", color: "#16a34a" },
+];
+
+const ALLOWED_COMMANDS = new Set([
+  "ping",
+  "set_wakelock",
+  "configure_lg",
+  "a11y_key",
+  "launch_app",
+  "list_apps",
+  "smart_home",
+  "lg_connect",
+  "lg_list_inputs",
+  "lg_switch_input",
+  "lg_volume_up",
+  "lg_volume_down",
+  "lg_get_volume",
+  "lg_mute",
+  "lg_power_off",
+  "wake_screen",
+  "wake_wol",
+  "wake_all",
+  "sync_config",
+]);
+
+const ALLOWED_KEYS = new Set([
+  "DPAD_UP",
+  "DPAD_DOWN",
+  "DPAD_LEFT",
+  "DPAD_RIGHT",
+  "DPAD_CENTER",
+  "BACK",
+  "HOME",
+  "PLAY_PAUSE",
+  "NEXT",
+  "PREVIOUS",
+  "REWIND",
+  "FAST_FORWARD",
+  "STOP",
+]);
+
+interface PendingRequest {
+  resolve: (value: Record<string, unknown>) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+const PKG_RE = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/;
+const INPUT_ID_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+const IPV4_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
+const MAC_RE = /^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/;
+const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+export class TvHub extends DurableObject<Env> {
+  private pending = new Map<string, PendingRequest>();
+  private cmdSeq = 0;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    // Allow lightweight keepalive pings without waking the Durable Object from hibernation
+    this.ctx.setWebSocketAutoResponse(
+      new WebSocketRequestResponsePair("ping", "pong")
+    );
+  }
+
+  private async loadConfig(): Promise<RemoteConfig> {
+    const stored = await this.ctx.storage.get<Partial<RemoteConfig>>("config");
+    return {
+      apps: Array.isArray(stored?.apps) && stored.apps.length > 0 ? stored.apps : DEFAULT_APPS,
+      inputLabels: stored?.inputLabels && typeof stored.inputLabels === "object" ? stored.inputLabels : {},
+      onnInputId: typeof stored?.onnInputId === "string" ? stored.onnInputId : "",
+    };
+  }
+
+  private getOnnSocket(): WebSocket | null {
+    const sockets = this.ctx.getWebSockets("onn");
+    return sockets.length > 0 ? sockets[sockets.length - 1] : null;
+  }
+
+  private broadcastUi(payload: Record<string, unknown>): void {
+    const text = JSON.stringify(payload);
+    for (const ws of this.ctx.getWebSockets("ui")) {
+      try {
+        ws.send(text);
+      } catch {
+        // Ignore stale UI sockets
+      }
+    }
+  }
+
+  private async buildState(): Promise<Record<string, unknown>> {
+    const onnWs = this.getOnnSocket();
+    const [config, heartbeat, heartbeatAt, inputs, volume, installedApps, logs] = await Promise.all([
+      this.loadConfig(),
+      this.ctx.storage.get<Record<string, unknown>>("lastHeartbeat"),
+      this.ctx.storage.get<number>("lastHeartbeatAt"),
+      this.ctx.storage.get<unknown[]>("lastInputs"),
+      this.ctx.storage.get<Record<string, unknown>>("lastVolume"),
+      this.ctx.storage.get<InstalledApp[]>("installedApps"),
+      this.ctx.storage.get<string[]>("logs"),
+    ]);
+
+    const hbAgeSec = typeof heartbeatAt === "number"
+      ? Math.round(((Date.now() - heartbeatAt) / 1000) * 10) / 10
+      : null;
+
+    return {
+      ok: true,
+      onnConnected: onnWs !== null,
+      heartbeat: heartbeat ?? null,
+      heartbeatAgeSec: hbAgeSec,
+      inputs: Array.isArray(inputs) ? inputs : [],
+      volume: volume ?? null,
+      installedApps: Array.isArray(installedApps) ? installedApps : [],
+      config,
+      logs: Array.isArray(logs) ? logs : [],
+    };
+  }
+
+  private async appendLog(line: string): Promise<void> {
+    const logs = (await this.ctx.storage.get<string[]>("logs")) || [];
+    logs.push(line);
+    if (logs.length > 80) logs.splice(0, logs.length - 80);
+    await this.ctx.storage.put("logs", logs);
+  }
+
+  private sanitizeCommand(
+    cmd: string,
+    rawArgs: Record<string, unknown>
+  ): { ok: true; cmd: string; args: Record<string, unknown> } | { ok: false; error: string } {
+    if (!ALLOWED_COMMANDS.has(cmd)) {
+      return { ok: false, error: `Command not allowlisted: ${cmd}` };
+    }
+    const args = rawArgs && typeof rawArgs === "object" ? rawArgs : {};
+
+    switch (cmd) {
+      case "a11y_key": {
+        const key = String(args.key || "").trim().toUpperCase();
+        if (!ALLOWED_KEYS.has(key)) {
+          return { ok: false, error: `Key not allowlisted: ${key}` };
+        }
+        return { ok: true, cmd, args: { key } };
+      }
+      case "launch_app": {
+        const pkg = String(args.pkg || "").trim();
+        const app = String(args.app || "").trim().toLowerCase();
+        if (pkg) {
+          if (!PKG_RE.test(pkg)) return { ok: false, error: "Invalid package name" };
+          return { ok: true, cmd, args: { pkg } };
+        }
+        if (app && /^[a-z0-9_-]{1,32}$/.test(app)) {
+          return { ok: true, cmd, args: { app } };
+        }
+        return { ok: false, error: "Missing valid app or pkg" };
+      }
+      case "lg_switch_input": {
+        const inputId = String(args.inputId || "").trim();
+        if (!INPUT_ID_RE.test(inputId)) {
+          return { ok: false, error: "Invalid inputId" };
+        }
+        return { ok: true, cmd, args: { inputId } };
+      }
+      case "lg_mute": {
+        return { ok: true, cmd, args: { mute: Boolean(args.mute) } };
+      }
+      case "set_wakelock": {
+        return { ok: true, cmd, args: { enabled: Boolean(args.enabled) } };
+      }
+      case "configure_lg": {
+        const out: Record<string, unknown> = {};
+        const ip = String(args.ip || "").trim();
+        const mac = String(args.mac || "").trim();
+        if (ip) {
+          if (!IPV4_RE.test(ip)) return { ok: false, error: "Invalid IPv4 format" };
+          out.ip = ip;
+        }
+        if (mac) {
+          if (!MAC_RE.test(mac)) return { ok: false, error: "Invalid MAC address format" };
+          out.mac = mac.toUpperCase();
+        }
+        return { ok: true, cmd, args: out };
+      }
+      case "smart_home": {
+        const inputId = String(args.inputId || "").trim();
+        if (inputId && !INPUT_ID_RE.test(inputId)) {
+          return { ok: false, error: "Invalid inputId" };
+        }
+        return { ok: true, cmd, args: inputId ? { inputId } : {} };
+      }
+      case "sync_config": {
+        return { ok: true, cmd, args };
+      }
+      default:
+        return { ok: true, cmd, args: {} };
+    }
+  }
+
+  private async sendOnnCommand(
+    cmd: string,
+    args: Record<string, unknown>,
+    timeoutMs = 12000
+  ): Promise<Record<string, unknown>> {
+    const clean = this.sanitizeCommand(cmd, args);
+    if (!clean.ok) return { ok: false, error: clean.error };
+
+    const ws = this.getOnnSocket();
+    if (!ws) {
+      return { ok: false, error: "Onn 4K Plus is not connected" };
+    }
+
+    // For smart_home, inject configured onnInputId if caller did not specify one
+    let finalArgs = clean.args;
+    if (clean.cmd === "smart_home" && !finalArgs.inputId) {
+      const cfg = await this.loadConfig();
+      if (cfg.onnInputId) {
+        finalArgs = { inputId: cfg.onnInputId };
+      }
+    }
+
+    this.cmdSeq += 1;
+    const reqId = `c${Date.now().toString(36)}_${this.cmdSeq}`;
+    const t0 = Date.now();
+
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(reqId);
+        resolve({ ok: false, error: `Timed out waiting for Onn reply to '${clean.cmd}'` });
+      }, timeoutMs);
+
+      this.pending.set(reqId, {
+        resolve: (res) => {
+          clearTimeout(timer);
+          resolve({ ...res, rttMs: Date.now() - t0 });
+        },
+        timer,
+      });
+
+      try {
+        ws.send(JSON.stringify({ id: reqId, cmd: clean.cmd, args: finalArgs }));
+      } catch (err) {
+        clearTimeout(timer);
+        this.pending.delete(reqId);
+        resolve({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
+    });
+  }
+
+  private async pushConfigToOnn(config: RemoteConfig): Promise<void> {
+    const ws = this.getOnnSocket();
+    if (!ws) return;
+    try {
+      ws.send(
+        JSON.stringify({
+          id: `cfg_${Date.now().toString(36)}`,
+          cmd: "sync_config",
+          args: config,
+        })
+      );
+    } catch {
+      // Ignore if socket just closed
+    }
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    // 1. Onn 4K Plus outbound WebSocket (already authenticated by Worker entrypoint)
+    if (path === "/onn") {
+      if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+        return new Response("Expected WebSocket", { status: 426 });
+      }
+      // Close any existing Onn connections so we always hold one clean socket
+      for (const old of this.ctx.getWebSockets("onn")) {
+        try {
+          old.close(1000, "Replaced by newer Onn connection");
+        } catch {
+          // ignore
+        }
+      }
+
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      this.ctx.acceptWebSocket(server, ["onn"]);
+
+      await this.appendLog(`[${new Date().toISOString().slice(11, 19)}] CLOUD: Onn connected`);
+      const cfg = await this.loadConfig();
+      try {
+        server.send(JSON.stringify({ id: "cfg_init", cmd: "sync_config", args: cfg }));
+      } catch {
+        // ignore
+      }
+      this.broadcastUi({ type: "status", onnConnected: true });
+
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    // 2. iPhone live status WebSocket
+    if (path === "/api/live") {
+      if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+        return new Response("Expected WebSocket", { status: 426 });
+      }
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      this.ctx.acceptWebSocket(server, ["ui"]);
+      const state = await this.buildState();
+      try {
+        server.send(JSON.stringify({ type: "state", state }));
+      } catch {
+        // ignore
+      }
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    // 3. State snapshot
+    if (request.method === "GET" && path === "/api/state") {
+      return Response.json(await this.buildState());
+    }
+
+    // 4. Send allowlisted command to Onn
+    if (request.method === "POST" && path === "/api/cmd") {
+      let body: { cmd?: string; args?: Record<string, unknown> };
+      try {
+        body = (await request.json()) as { cmd?: string; args?: Record<string, unknown> };
+      } catch {
+        return Response.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
+      }
+      const res = await this.sendOnnCommand(String(body.cmd || ""), body.args || {});
+      return Response.json(res);
+    }
+
+    // 5. Read / update cloud config (app shortcuts + custom HDMI labels + Onn input override)
+    if (request.method === "GET" && path === "/api/config") {
+      return Response.json({ ok: true, config: await this.loadConfig() });
+    }
+
+    if (request.method === "PUT" && path === "/api/config") {
+      let body: Partial<RemoteConfig>;
+      try {
+        body = (await request.json()) as Partial<RemoteConfig>;
+      } catch {
+        return Response.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
+      }
+
+      const current = await this.loadConfig();
+      const next: RemoteConfig = { ...current };
+
+      if (Array.isArray(body.apps)) {
+        const cleaned: AppShortcut[] = [];
+        for (const item of body.apps.slice(0, 24)) {
+          if (!item || typeof item !== "object") continue;
+          const name = String(item.name || "").trim().slice(0, 32);
+          const pkg = String(item.pkg || "").trim();
+          const color = COLOR_RE.test(String(item.color || "")) ? String(item.color) : "#0284c7";
+          const id = String(item.id || pkg).replace(/[^a-zA-Z0-9_.-]/g, "").slice(0, 48);
+          if (name && PKG_RE.test(pkg)) {
+            cleaned.push({ id: id || pkg, name, pkg, color });
+          }
+        }
+        if (cleaned.length > 0) next.apps = cleaned;
+      }
+
+      if (body.inputLabels && typeof body.inputLabels === "object") {
+        const labels: Record<string, string> = {};
+        for (const [k, v] of Object.entries(body.inputLabels)) {
+          const key = k.trim();
+          const val = String(v || "").trim().slice(0, 32);
+          if (INPUT_ID_RE.test(key) && val) {
+            labels[key] = val;
+          }
+        }
+        next.inputLabels = labels;
+      }
+
+      if (typeof body.onnInputId === "string") {
+        const oid = body.onnInputId.trim();
+        next.onnInputId = INPUT_ID_RE.test(oid) ? oid : "";
+      }
+
+      await this.ctx.storage.put("config", next);
+      await this.pushConfigToOnn(next);
+      this.broadcastUi({ type: "config", config: next });
+      return Response.json({ ok: true, config: next });
+    }
+
+    return new Response("Not Found", { status: 404 });
+  }
+
+  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    const tags = this.ctx.getTags(ws);
+    if (!tags.includes("onn")) {
+      return; // UI sockets are read-only subscribers; commands go over authenticated POST /api/cmd
+    }
+    if (typeof message !== "string") return;
+
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(message) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    const type = String(msg.type || "");
+    if (type === "heartbeat") {
+      await Promise.all([
+        this.ctx.storage.put("lastHeartbeat", msg),
+        this.ctx.storage.put("lastHeartbeatAt", Date.now()),
+      ]);
+      this.broadcastUi({ type: "heartbeat", heartbeat: msg, onnConnected: true });
+      return;
+    }
+
+    if (type === "log") {
+      const line = String(msg.line || "");
+      if (line) await this.appendLog(line);
+      return;
+    }
+
+    if (type === "result") {
+      const reqId = String(msg.id || "");
+      const cmd = String(msg.cmd || "");
+      const ok = Boolean(msg.ok);
+      const data = msg.data as Record<string, unknown> | undefined;
+
+      if (ok && cmd === "lg_list_inputs" && data) {
+        const payload = data.payload as Record<string, unknown> | undefined;
+        if (payload && Array.isArray(payload.devices)) {
+          await this.ctx.storage.put("lastInputs", payload.devices);
+          this.broadcastUi({ type: "inputs", inputs: payload.devices });
+        }
+      } else if (ok && (cmd === "lg_get_volume" || cmd === "lg_volume_up" || cmd === "lg_volume_down" || cmd === "lg_mute") && data) {
+        const payload = data.payload as Record<string, unknown> | undefined;
+        if (payload) {
+          const prev = (await this.ctx.storage.get<Record<string, unknown>>("lastVolume")) || {};
+          const vs = (payload.volumeStatus as Record<string, unknown> | undefined) || payload;
+          const merged = {
+            ...prev,
+            ...(typeof vs.volume === "number" ? { volume: vs.volume } : {}),
+            ...(typeof vs.muteStatus === "boolean" ? { muteStatus: vs.muteStatus } : {}),
+          };
+          await this.ctx.storage.put("lastVolume", merged);
+          this.broadcastUi({ type: "volume", volume: merged });
+        }
+      } else if (ok && cmd === "list_apps" && Array.isArray(msg.data)) {
+        const apps = msg.data as InstalledApp[];
+        await this.ctx.storage.put("installedApps", apps);
+      }
+
+      const waiter = this.pending.get(reqId);
+      if (waiter) {
+        this.pending.delete(reqId);
+        waiter.resolve(msg);
+      }
+    }
+  }
+
+  async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
+    const tags = this.ctx.getTags(ws);
+    if (tags.includes("onn")) {
+      const remaining = this.ctx.getWebSockets("onn").filter((s) => s !== ws);
+      if (remaining.length === 0) {
+        await this.appendLog(`[${new Date().toISOString().slice(11, 19)}] CLOUD: Onn disconnected (${code} ${reason})`);
+        this.broadcastUi({ type: "status", onnConnected: false });
+      }
+    }
+    try {
+      ws.close(code, reason);
+    } catch {
+      // ignore
+    }
+  }
+
+  async webSocketError(ws: WebSocket): Promise<void> {
+    await this.webSocketClose(ws, 1011, "error");
+  }
+}

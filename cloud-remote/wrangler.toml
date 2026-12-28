@@ -1,0 +1,11 @@
+name = "tv-freedom-remote"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+[[durable_objects.bindings]]
+name = "TV_HUB"
+class_name = "TvHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["TvHub"]

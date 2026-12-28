@@ -1,0 +1,109 @@
+import { clearSessionCookie, createSessionCookie, timingSafeEqualStr, verifySession } from "./auth";
+import { Env, TvHub } from "./hub";
+import { ICON_SVG, MANIFEST_JSON, renderAppHtml } from "./ui";
+
+export { TvHub };
+
+function securityHeaders(contentType: string): HeadersInit {
+  return {
+    "Content-Type": contentType,
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+  };
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    const isHttps = url.protocol === "https:";
+
+    // Static PWA assets (no sensitive data)
+    if (request.method === "GET" && path === "/manifest.json") {
+      return new Response(MANIFEST_JSON, {
+        headers: { "Content-Type": "application/manifest+json; charset=utf-8", "Cache-Control": "public, max-age=3600" },
+      });
+    }
+    if (request.method === "GET" && path === "/icon.svg") {
+      return new Response(ICON_SVG, {
+        headers: { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=86400" },
+      });
+    }
+
+    // Main iPhone PWA shell
+    if (request.method === "GET" && path === "/") {
+      const authed = await verifySession(request, env.SESSION_SECRET);
+      return new Response(renderAppHtml(authed), {
+        headers: securityHeaders("text/html; charset=utf-8"),
+      });
+    }
+
+    // Login / Logout
+    if (request.method === "POST" && path === "/api/login") {
+      if (!env.REMOTE_PASSWORD || !env.SESSION_SECRET) {
+        return Response.json(
+          { ok: false, error: "Server secrets not configured yet" },
+          { status: 500, headers: securityHeaders("application/json") }
+        );
+      }
+      let body: { password?: string };
+      try {
+        body = (await request.json()) as { password?: string };
+      } catch {
+        return Response.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
+      }
+      const ok = await timingSafeEqualStr(String(body.password || ""), env.REMOTE_PASSWORD);
+      if (!ok) {
+        return Response.json(
+          { ok: false, error: "Wrong password" },
+          { status: 401, headers: securityHeaders("application/json") }
+        );
+      }
+      const cookie = await createSessionCookie(env.SESSION_SECRET, isHttps);
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: {
+          ...securityHeaders("application/json"),
+          "Set-Cookie": cookie,
+        },
+      });
+    }
+
+    if (request.method === "POST" && path === "/api/logout") {
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: {
+          ...securityHeaders("application/json"),
+          "Set-Cookie": clearSessionCookie(isHttps),
+        },
+      });
+    }
+
+    // Onn 4K Plus outbound WebSocket (Bearer DEVICE_TOKEN)
+    if (path === "/onn") {
+      const auth = request.headers.get("Authorization") || "";
+      if (!auth.startsWith("Bearer ") || !(await timingSafeEqualStr(auth.slice(7).trim(), env.DEVICE_TOKEN))) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+      const stub = env.TV_HUB.get(env.TV_HUB.idFromName("living-room"));
+      return stub.fetch(request);
+    }
+
+    // All /api/* endpoints require valid iPhone session cookie
+    if (path.startsWith("/api/")) {
+      const authed = await verifySession(request, env.SESSION_SECRET);
+      if (!authed) {
+        return Response.json(
+          { ok: false, error: "Unauthorized" },
+          { status: 401, headers: securityHeaders("application/json") }
+        );
+      }
+      const stub = env.TV_HUB.get(env.TV_HUB.idFromName("living-room"));
+      return stub.fetch(request);
+    }
+
+    return new Response("Not Found", { status: 404 });
+  },
+};

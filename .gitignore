@@ -2,6 +2,9 @@
 test-app/build/
 test-app/*.apk
 test-app/*.idsig
+cloud-remote/node_modules/
+cloud-remote/.wrangler/
+cloud-remote/.dev.vars
 *.keystore
 *.jks
 *.pem

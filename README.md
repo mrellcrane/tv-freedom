@@ -8,14 +8,14 @@ See [AGENTS.md](./AGENTS.md) for full architecture details, rules, and always-on
 
 ## Current Status
 
-- **Active Phase:** Step 4 — Pass/fail review of Step 3 feasibility results (before Jan 31 return deadline)
+- **Active Phase:** Step 5 — Build and deploy Cloudflare Workers (+ Durable Objects) iPhone web remote & connect Onn app
 - **Hardware Return Deadline:** Jan 31
 
 ### Build Progress
 - [x] **Step 1:** Basic setup (Wi-Fi on same LAN, Onn updated to Android TV OS 14, LG SIMPLINK + Turn on via Wi-Fi ON, Onn HDMI-CEC ON, Developer Mode + Wireless Debugging ON)
 - [x] **Step 2:** Projectivy Launcher installed from Play Store, Accessibility Service + Override current launcher ON — confirmed boots into Projectivy and intercepts Home button from other apps after a full restart (`launcherx` untouched)
-- [x] **Step 3:** Tiny Onn test app — all feasibility tests (3a, 3b, 3c + Jellyfin) passed & visually confirmed on TV (ready for Step 4 go/no-go review)
-- [ ] **Step 4:** Pass/fail review before Jan 31 return deadline
+- [x] **Step 3:** Tiny Onn test app — all feasibility tests (3a, 3b, 3c + Jellyfin) passed & visually confirmed on TV
+- [x] **Step 4:** Pass/fail review — **GO** to keep Onn 4K Plus and proceed to Step 5
 - [ ] **Step 5:** Build Cloudflare Workers remote and connect to the Onn app
 - [ ] **Step 6:** Build custom lightweight home screen (or keep Projectivy if good enough)
 
