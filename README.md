@@ -2,7 +2,7 @@
 
 An ad-free, lightweight TV experience and iPhone web remote for an **LG 65UQ8000AUB** (unrooted webOS) paired with an **Onn 4K Plus** (Google TV) and **Cloudflare Workers**.
 
-See [AGENTS.md](./AGENTS.md) for full architecture details, rules, and always-on instructions.
+See [AGENTS.md](./AGENTS.md) for full architecture details, rules, and always-on instructions, and [SETUP.md](./SETUP.md) for verified hardware/network details and the settings change/undo log.
 
 ---
 

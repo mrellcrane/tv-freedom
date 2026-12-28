@@ -15,6 +15,12 @@ Always follow these instructions, hardware constraints, architecture notes, buil
 - **Other HDMI devices:** Dynamic (usually Nintendo Switch 2, sometimes Xbox — **never hardcode HDMI port numbers or static labels**)
 - **Hardware Return Deadline:** **Jan 31** (all core feasibility tests in Step 3 must be reviewed in Step 4 before this date)
 
+### Verified Baseline (Details in `SETUP.md`)
+- **Home LAN:** `10.0.0.0/24` (Gateway `10.0.0.1`), both TV and Onn on Wi-Fi (DHCP).
+- **LG 65UQ8000AUB:** Local IP `10.0.0.88` (DHCP), Wi-Fi MAC `88:16:5F:84:94:26`; `SIMPLINK (HDMI-CEC)` = ON (no separate Auto Power Sync toggle), `TV On With Mobile → Turn on via Wi-Fi` = ON.
+- **Onn 4K Plus (`Living Room`):** Android TV OS **14** (Build `URO4.260304.092.16202347`, patch Sep 1, 2026), local IP `10.0.0.35` (DHCP); `Enable HDMI-CEC` = ON; Developer Mode unlocked with Android 14 **Wireless debugging** enabled (temporary — turn off when setup/testing is done).
+- **Keep `SETUP.md` updated** whenever new verified hardware/network facts, settings changes, or undo steps are learned. Never hardcode IPs/MACs from `SETUP.md` into app source code.
+
 ---
 
 ## 2. Goals

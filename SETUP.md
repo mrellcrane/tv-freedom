@@ -1,0 +1,49 @@
+# SETUP.md — Verified Hardware Baseline & Change Log
+
+This file records verified device details, network baseline info, settings changed during setup, and undo steps so future sessions do not need to re-ask for them.
+
+> **Security note:** Never store passwords, PINs, tokens, or pairing keys here. Local LAN IPs/MACs below are for reference and Step 3 testing only — **do not hardcode them into app source code** (always load from local app config or LAN discovery).
+
+---
+
+## Verified Device & Network Baseline (Step 1)
+
+### Home Network (LAN)
+- **Subnet:** `10.0.0.0/24` (`255.255.255.0`)
+- **Gateway:** `10.0.0.1`
+- Both the LG TV and Onn 4K Plus are confirmed on the same Wi-Fi LAN (DHCP / Automatic IP — IPs below may change over time unless reserved on the router).
+
+### LG 65UQ8000AUB (TV)
+- **Current local IPv4:** `10.0.0.88` (DHCP)
+- **Wi-Fi MAC address:** `88:16:5F:84:94:26` *(needed for Step 3c Wake-on-LAN fallback test)*
+- **IPv6:** Enabled
+- **Verified Settings (all were already ON by default):**
+  - `General → Devices → HDMI Settings → SIMPLINK (HDMI-CEC)`: **ON** *(note: no separate Auto Power Sync toggle on this webOS menu)*
+  - `General → Devices → External Devices → TV On With Mobile → Turn on via Wi-Fi`: **ON**
+  - `General → Devices → External Devices → TV On With Mobile → Turn on via Bluetooth`: **OFF**
+
+### Onn 4K Plus (`Living Room`)
+- **Model:** `onn. 4K Plus Streaming`
+- **Device name:** `Living Room`
+- **Android TV OS version:** `14` (fully updated as of Dec 28, 2026)
+- **Build:** `URO4.260304.092.16202347`
+- **Security patch level:** September 1, 2026
+- **Kernel:** `5.15.196-android14-11`
+- **Current local IPv4:** `10.0.0.35` (DHCP)
+- **Verified Settings:**
+  - `Settings → Display & Sound → HDMI-CEC → Enable HDMI-CEC`: **Enabled** *(already ON by default)*
+  - `Settings → System → Developer options`: **Unlocked** *(changed in Step 1)*
+  - `Settings → System → Developer options → Wireless debugging`: **Enabled** *(changed in Step 1; Android 14 native pairing-code flow with dynamic port)*
+
+---
+
+## Settings Change Log & Undo Steps
+
+### Step 1 Changes
+- **LG TV:** No settings changed (SIMPLINK and Turn on via Wi-Fi were already ON).
+- **Onn 4K Plus:**
+  - Unlocked **Developer options** (`Settings → System → About → Android TV OS build` × 7).
+  - Enabled **Wireless debugging** (`Settings → System → Developer options → Wireless debugging`).
+- **How to undo Step 1:**
+  - On the Onn, go to `Settings → System → Developer options` and toggle **Enable developer options** **OFF** (this disables Wireless debugging as well).
+  - *(Reminder: turn off Wireless debugging once installation/testing is complete unless strictly required and approved.)*
