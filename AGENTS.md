@@ -49,23 +49,23 @@ Cloudflare Workers + Durable Objects (remote UI, auth, settings, layout, command
    ▲ Persistent outbound WSS connection (initiated by Onn — no inbound ports open)
    │
 Onn 4K Plus App (local agent + cached layout)
-   ├── Local LAN WebSocket (wss://:3001 or ws://:3000) ──► LG 65UQ8000AUB (webOS SSAP)
-   ├── Localhost Android TV Remote Protocol v2 (127.0.0.1:6466/6467) ──► Onn input injection
-   └── HDMI-CEC (SIMPLINK) wake + LAN Wake-on-LAN (fallback) ──► LG power on
+   ├── Local LAN WebSocket (wss://:3001, unsigned webOS 22+ manifest) ──► LG 65UQ8000AUB (webOS SSAP)
+   ├── Android 14 AccessibilityService (GLOBAL_ACTION_DPAD_* / BACK / HOME + BAL-exempt app launch) + AudioManager media keys ──► Onn input injection
+   └── HDMI-CEC (SIMPLINK) One Touch Play wake (verified reliable; Wi-Fi WOL did not wake TV) ──► LG power on
 ```
 
-### Architecture Refinements & What We Know
+### Architecture Refinements & What We Know (Verified in Step 3)
 - **Cloudflare Durable Objects are required for the persistent connection:** Standard stateless Cloudflare Workers cannot hold a long-lived connection open between requests. A Cloudflare Durable Object (using the WebSocket Hibernation API) is needed so the Onn app holds one persistent outbound `wss://` socket and the iPhone relays commands to that same Durable Object.
-- **Sending keys to other apps on unrooted Google TV:** Regular Android apps cannot directly inject `KeyEvent`s (D-pad, OK, Back, Home) into other apps (`INJECT_EVENTS` is a system permission), and an `AccessibilityService` cannot reliably send arbitrary D-pad navigation into third-party TV apps (like YouTube or Jellyfin).
-  - **Preferred approach:** Have the Onn app pair once with Google TV's built-in **Android TV Remote Service** over localhost (`127.0.0.1:6467` for one-time PIN pairing, `127.0.0.1:6466` for commands). This sends real D-pad, OK, Back, Home, playback, and wake keys to *any* app without root and without leaving ADB/network debugging turned on.
-  - **Fallback to evaluate only if localhost pairing fails:** Local ADB over TCP (undesirable because it requires keeping network debugging on) or hybrid Accessibility + MediaSession controls (limited D-pad support).
-- **LG webOS local control (SSAP):** Newer webOS firmware often prefers/requires `wss://` on port `3001` (with a self-signed cert) instead of plain `ws://` on port `3000`. Pairing prompts once on the TV and returns a reusable `client-key`. WebSocket SSAP can list inputs (`getExternalInputList`), switch inputs (`switchInput`), control volume/mute, and power the TV **off** (`system/turnOff`), but cannot power the TV **on** (the webOS server sleeps when the TV is off).
-- **Powering on:** Waking the Onn triggers HDMI-CEC (SIMPLINK) One Touch Play to power on the TV and switch to the Onn's HDMI port. Fallback is sending a LAN Wake-on-LAN (WOL) magic packet from the Onn to the LG TV's MAC address (requires LG "Turn on via Wi-Fi" / "Mobile TV On" enabled).
+- **Sending keys to other apps on unrooted Google TV (Android 14):**
+  - **What failed (tested & ruled out):** Localhost Android TV Remote Protocol v2 (`127.0.0.1:6466`) is blocked by `com.google.android.tv.remote.service` (`v7.1.1035172387`) — pairing on `:6467` succeeds, but `:6466` drops connections from the Onn's own IP (`127.0.0.1`, LAN IP, `::1`) immediately after `accept()`.
+  - **Verified working approach (zero root, zero ADB):** Android 14 (API 34) `AccessibilityService.performGlobalAction()` supports `GLOBAL_ACTION_DPAD_UP/DOWN/LEFT/RIGHT/CENTER`, `GLOBAL_ACTION_BACK`, and `GLOBAL_ACTION_HOME` across third-party TV apps (verified in Projectivy, YouTube, Spotify in 6–15 ms), plus `AudioManager.dispatchMediaKeyEvent()` for Play/Pause. Launching apps from the `AccessibilityService` context also bypasses Android 14 Background Activity Launch (BAL) restrictions cleanly. Survives full reboots with ADB off.
+- **LG webOS local control (SSAP — verified on 65UQ8000AUB):** Uses `wss://:3001` (self-signed LAN cert). Firmware rejects the legacy 2014 `test-signing-cert` manifest with `403 blacklisted certificate detected`; sending an **unsigned manifest** with `pairingType: "PROMPT"` pairs cleanly, returns a reusable `client-key` (auto-reconnects across power cycles and reboots), lists live dynamic HDMI inputs (`getExternalInputList` reports `"Switch2 Game Console"` and `"Onn OTT"`), switches inputs (`switchInput`), controls volume/mute, and powers the TV off (`system/turnOff`).
+- **Powering on (verified):** Waking the Onn (`SCREEN_BRIGHT_WAKE_LOCK | ACQUIRE_CAUSES_WAKEUP` + launching Activity) triggers HDMI-CEC (SIMPLINK) One Touch Play and reliably powered on the LG TV 2/2 times (including from 2.5-minute standby). Standalone Wi-Fi Wake-on-LAN did **not** wake this TV over Wi-Fi (keep WOL as optional best-effort alongside HDMI-CEC, or use Ethernet if WOL is ever needed).
+- **Staying connected while asleep or on another HDMI input (verified):** Foreground service (`specialUse`) with `PARTIAL_WAKE_LOCK` + `WIFI_MODE_FULL_LOW_LATENCY` stayed connected with zero drops through 2 minutes of TV standby (`ping` 10 ms), 60s on `HDMI_1` (`ping` 7 ms), and auto-started/reconnected after a full cold reboot (`BootReceiver`).
 
-### What Still Needs Testing (Validated in Step 3)
-- Whether the Onn app's foreground service and outbound WebSocket stay alive (or wake reliably) when the Onn is asleep or when the TV is on another HDMI input (e.g., Switch 2 / Xbox).
-- Whether Android TV Remote Protocol v2 works over `127.0.0.1` on the Onn 4K Plus across reboots.
-- Whether this specific LG 65UQ8000AUB firmware uses port `3001` (`wss`) or `3000` (`ws`), whether `getExternalInputList` reports live device names, and whether CEC wake + WOL fallback work reliably from cold standby.
+### What Still Needs Testing / Confirmation
+- User visual confirmation of Step 3 results & Step 4 go/no-go review before Jan 31 (and testing Jellyfin once installed on the Onn).
+- Multi-hour / overnight standby reliability (to monitor during Step 5 Cloudflare Durable Objects testing).
 
 ### Upstream Reference (`simbasjungles/free-my-tv`, MIT License)
 - We base our Android build approach (zero-Gradle `build.sh` using JDK + Android SDK build-tools) and our planned Step 6 custom home screen UI on [`simbasjungles/free-my-tv`](https://github.com/simbasjungles/free-my-tv) (MIT License — retain attribution).

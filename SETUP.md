@@ -61,17 +61,27 @@ This file records verified device details, network baseline info, settings chang
 - **How to undo Step 2:**
   - Disable Projectivy's Accessibility Service (`Settings → System → Accessibility → Services → Projectivy Launcher → Disable`) or uninstall Projectivy Launcher under `Settings → Apps`. Stock Google TV returns immediately.
 
-### Step 3 Progress (In Progress — Ready for Local MacBook Takeover)
-- **Built & pushed:**
-  - `test-app/` (zero-Gradle Android 14 APK, compiled via GitHub Actions run `52399591494` at commit `bbd4a04` with ATVRP v2 `X509ExtendedKeyManager` fix + `<queries>` for YouTube/Jellyfin/Spotify).
-  - `test-relay/server.py` (local LAN relay & web console, Python 3 stdlib only, Bearer token auth).
-- **Already done on user's MacBook (`10.0.0.159`):**
-  - `adb` (v37.0.3) installed via Homebrew and already paired with Onn (`10.0.0.35`) via Android 14 Wireless Debugging (`adb devices` auto-connects).
-  - Repo cloned at `~/tv-freedom`.
-- **What still needs to be run to finish Step 3:**
-  1. Download/install latest `TvFreedomTest.apk` from GitHub Actions run `52399591494` (or run `./test-app/build.sh` if Android SDK present; note `adb uninstall com.tvfreedom.testapp` before `adb install` when switching CI ephemeral debug keys).
-  2. Start `python3 ~/tv-freedom/test-relay/server.py` and launch the Onn app with its printed `adb shell am start` command.
-  3. **Test 3b:** Pair ATVRP v2 (`127.0.0.1:6467`, ask user for 6-char hex PIN on TV), verify control channel connects (`127.0.0.1:6466`), test D-pad/OK/Back/Home inside YouTube/Jellyfin/Spotify, and test reboot persistence.
-  4. **Test 3c:** Configure LG TV (`10.0.0.88`, MAC `88:16:5F:84:94:26`), pair over LAN (`wss://:3001` or `ws://:3000`, ask user to click Accept on LG TV), test `getExternalInputList`, `switchInput`, volume/mute, `powerOff`, and CEC wake + WOL power on.
-  5. **Test 3a:** Put Onn to sleep AND switch LG TV to another HDMI input, wait a couple minutes, verify heartbeats/ping + reliable wake back to Onn.
-  6. Update `README.md` checklist & `SETUP.md`, push to `main`, and pause for **Step 4** pass/fail review before Jan 31.
+### Step 3 Changes & Verified Results (Feasibility Test — PASSED)
+- **Installed:** `com.tvfreedom.testapp` (`TvFreedomTest.apk`, GitHub Actions run `52402859311`, commit `09d5227`) on Onn 4K Plus.
+- **Settings changed on Onn:**
+  - Appended `com.tvfreedom.testapp/com.tvfreedom.testapp.RemoteAccessibilityService` to `secure enabled_accessibility_services` alongside Projectivy (`com.spocky.projengmenu/com.spocky.projengmenu.services.ProjectivyAccessibilityService`).
+  - Backed-up pre-Step-3 value of `enabled_accessibility_services`:
+    `com.spocky.projengmenu/com.spocky.projengmenu.services.ProjectivyAccessibilityService`
+  - **How to undo Step 3:** Uninstall `com.tvfreedom.testapp` (either via Settings → Apps or `adb uninstall com.tvfreedom.testapp`) and verify `enabled_accessibility_services` contains only Projectivy.
+- **Verified Hardware & Protocol Facts (Dec 28, 2026):**
+  - **3b (Input Injection & App Launch):**
+    - `com.google.android.tv.remote.service` (`v7.1.1035172387`) allows pairing on `127.0.0.1:6467` (PIN succeeded and stored cert), **but drops all control connections on port `6466` from the Onn itself** (`127.0.0.1`, `10.0.0.35`, `::1`) immediately after `accept()`. External LAN peers (`10.0.0.159`) are accepted.
+    - **Verified working replacement (zero root, zero ADB):** Android 14 `AccessibilityService.performGlobalAction()` with `GLOBAL_ACTION_DPAD_UP/DOWN/LEFT/RIGHT/CENTER` (API 33+), `GLOBAL_ACTION_BACK`, and `GLOBAL_ACTION_HOME`, plus `AudioManager.dispatchMediaKeyEvent(KEYCODE_MEDIA_PLAY_PAUSE)`. Confirmed pixel-exact D-pad/OK/Back/Home movement across Projectivy, YouTube (`com.google.android.youtube.tv`), and Spotify (`com.spotify.tv.android`) in 6–15 ms.
+    - Launching apps from the background foreground service is blocked by Android 14 Background Activity Launch (BAL) restrictions *unless* launched from the `AccessibilityService` context — confirmed `YouTube → Spotify → Home` switches cleanly in 22–32 ms via `RemoteAccessibilityService`.
+    - Note: `org.jellyfin.androidtv` is not yet installed on the Onn.
+  - **3c (LG 65UQ8000AUB webOS SSAP):**
+    - Uses **`wss://10.0.0.88:3001`** (self-signed LAN TLS).
+    - Firmware **blacklists** the legacy 2014 `test-signing-cert` `signed`/`signatures` manifest (`403 Pairing rejected: blacklisted certificate detected`). Sending a clean **unsigned manifest** with `pairingType: "PROMPT"` pairs cleanly and returns a reusable `client-key` (auto-reconnected after power cycles and full Onn reboot with no prompt).
+    - Note: unsigned manifest returns `401 insufficient permissions` on `ssap://com.webos.service.networkinput/getPointerInputSocket` (not needed since Android 14 Accessibility handles Onn D-pad/Back/Home).
+    - `ssap://tv/getExternalInputList` returns live device metadata: `HDMI_1` (`"Switch2 Game Console"`, `brandName: "Switch2"`) and `HDMI_2` (`"Onn OTT"`, SIMPLINK `osdName: "Living Room"`, `physicalAddress: 0x2000`).
+    - `switchInput`, `volumeUp`, `volumeDown`, `getVolume` (sound output: `tv_external_speaker`), `setMute`, and `system/turnOff` all work in 27–255 ms (input switch ~100–2000 ms).
+    - **Power On:** `wake_screen` (Android screen wake lock + Activity launch → HDMI-CEC SIMPLINK One Touch Play) reliably powered on the LG TV **2/2 times** (including from 2.5-minute standby). Standalone Wi-Fi Wake-on-LAN (`wake_wol`) did **not** wake the LG TV over Wi-Fi.
+  - **3a (Persistent Connection, Sleep, Other HDMI, Reboot):**
+    - Turning off the LG TV via `system/turnOff` or switching to `HDMI_1` puts the Onn into `isInteractive=false` sleep via HDMI-CEC, **and** the foreground service (with `PARTIAL_WAKE_LOCK` + `WIFI_MODE_FULL_LOW_LATENCY`) maintained the outbound WebSocket with zero drops through 2 minutes of TV standby (`ping` 10 ms) and 60s on `HDMI_1` (`ping` 7 ms).
+    - Switching back to `HDMI_2` automatically woke the Onn (`isInteractive=true`) and `HOME` returned to Projectivy.
+    - Full cold reboot (`adb reboot`, wireless ADB disconnected afterward): `BootReceiver` auto-started `AgentService`, reconnected to the relay automatically, kept `RemoteAccessibilityService` active (`a11yConnected=true`), and auto-reconnected to the LG TV with saved `client-key` (`lgRegistered=true`) — post-reboot D-pad (7–21 ms) and LG volume (28 ms) passed with ADB disconnected.
