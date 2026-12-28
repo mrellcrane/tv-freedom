@@ -88,3 +88,18 @@ This file records verified device details, network baseline info, settings chang
     - Turning off the LG TV via `system/turnOff` or switching to `HDMI_1` puts the Onn into `isInteractive=false` sleep via HDMI-CEC, **and** the foreground service (with `PARTIAL_WAKE_LOCK` + `WIFI_MODE_FULL_LOW_LATENCY`) maintained the outbound WebSocket with zero drops through 2 minutes of TV standby (`ping` 10 ms) and 60s on `HDMI_1` (`ping` 7 ms).
     - Switching back to `HDMI_2` automatically woke the Onn (`isInteractive=true`) and `HOME` returned to Projectivy.
     - Full cold reboot (`adb reboot`, wireless ADB disconnected afterward): `BootReceiver` auto-started `AgentService`, reconnected to the relay automatically, kept `RemoteAccessibilityService` active (`a11yConnected=true`), and auto-reconnected to the LG TV with saved `client-key` (`lgRegistered=true`) — post-reboot D-pad (7–21 ms) and LG volume (28 ms) passed with ADB disconnected.
+
+### Step 5 Changes & Verified Results (Cloudflare Workers + iPhone PWA Remote — PASSED)
+- **Cloudflare Worker deployed (`cloud-remote/`):**
+  - Worker: `tv-freedom-remote` (`https://tv-freedom-remote.ellcrane.workers.dev`)
+  - Durable Object: `TvHub` (SQLite-backed `new_sqlite_classes`, WebSocket Hibernation API)
+  - Secrets stored strictly in Cloudflare (never in git): `REMOTE_PASSWORD`, `DEVICE_TOKEN`, `SESSION_SECRET`.
+- **Upgraded Onn Agent APK installed:** GitHub Actions run `52407016642` (added TLS SNI for Cloudflare `wss://`, `smart_home`, `list_apps`, media playback keys, local cloud-config cache); `RemoteAccessibilityService` re-enabled alongside Projectivy.
+- **Verified live from iPhone 15 Pro Max:**
+  - Signed in via `REMOTE_PASSWORD` (30-day `HttpOnly; Secure; SameSite=Strict` signed cookie).
+  - Onn connected over persistent outbound `wss://tv-freedom-remote.ellcrane.workers.dev/onn` and cached cloud config locally.
+  - Re-paired LG TV (`wss://10.0.0.88:3001`, saved reusable `client-key`); live status (`Onn: Online`, `LG: Ready · Vol 16`), HDMI inputs, app shortcuts, D-pad/OK/Back/Home, and volume controls confirmed working from iPhone.
+- **How to undo Step 5:**
+  - Delete Worker: `cd ~/tv-freedom/cloud-remote && ./node_modules/.bin/wrangler delete`
+  - Uninstall Onn app: `adb uninstall com.tvfreedom.testapp` (or via Onn Settings → Apps).
+  - Turn off Developer options / Wireless debugging on the Onn once Step 6 is decided (`Settings → System → Developer options → Enable developer options → OFF`).

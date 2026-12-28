@@ -8,7 +8,7 @@ See [AGENTS.md](./AGENTS.md) for full architecture details, rules, and always-on
 
 ## Current Status
 
-- **Active Phase:** Step 5 — Build and deploy Cloudflare Workers (+ Durable Objects) iPhone web remote & connect Onn app
+- **Active Phase:** Step 6 — Decide whether to keep Projectivy Launcher or build custom lightweight home screen (and turn off Wireless Debugging once done)
 - **Hardware Return Deadline:** Jan 31
 
 ### Build Progress
@@ -16,8 +16,8 @@ See [AGENTS.md](./AGENTS.md) for full architecture details, rules, and always-on
 - [x] **Step 2:** Projectivy Launcher installed from Play Store, Accessibility Service + Override current launcher ON — confirmed boots into Projectivy and intercepts Home button from other apps after a full restart (`launcherx` untouched)
 - [x] **Step 3:** Tiny Onn test app — all feasibility tests (3a, 3b, 3c + Jellyfin) passed & visually confirmed on TV
 - [x] **Step 4:** Pass/fail review — **GO** to keep Onn 4K Plus and proceed to Step 5
-- [ ] **Step 5:** Build Cloudflare Workers remote and connect to the Onn app
-- [ ] **Step 6:** Build custom lightweight home screen (or keep Projectivy if good enough)
+- [x] **Step 5:** Cloudflare Workers + Durable Objects (`TvHub`) iPhone PWA remote deployed (`cloud-remote/`), secured with Cloudflare secrets, connected to Onn over persistent `wss://`, and verified working end-to-end from iPhone
+- [ ] **Step 6:** Build custom lightweight home screen (or keep Projectivy if good enough) & turn off Wireless Debugging
 
 ### Phase 3 Pass/Fail Test Checklist
 - [x] **3a — Connection & Wake:** **PASS** — Foreground service + partial WakeLock + Wi-Fi lock stayed connected with zero drops through 2-minute TV standby/Onn sleep (`ping` 10 ms while `isInteractive=false`), 60s on `HDMI_1` (`ping` 7 ms while Onn slept), and auto-reconnected after full cold reboot (`BootReceiver`) without ADB.

@@ -438,10 +438,10 @@ export function renderAppHtml(authenticated: boolean): string {
       <div>
         <div class="section-head" style="margin-bottom:6px;">
           <span class="section-title">HDMI Inputs</span>
-          <button class="ghost" style="font-size:12px;padding:2px 6px;" onclick="refreshInputs()">Refresh</button>
+          <button class="btn-sm" style="height:26px;padding:0 10px;font-size:12px;" onclick="refreshInputs()">↻ Refresh</button>
         </div>
         <div id="inputsRow" class="inputs-row">
-          <button class="input-chip" disabled>Loading inputs…</button>
+          <button class="input-chip" onclick="refreshInputs()">Tap to load HDMI inputs</button>
         </div>
       </div>
 
@@ -507,7 +507,10 @@ export function renderAppHtml(authenticated: boolean): string {
       <div class="setting-block">
         <h3>Rename HDMI Inputs</h3>
         <div id="settingsInputsList" class="small">Connect to LG TV to see HDMI inputs.</div>
-        <button class="primary" style="height:40px;margin-top:4px;" onclick="saveInputLabels()">Save Input Labels</button>
+        <div class="row" style="margin-top:4px;">
+          <button style="height:40px;" onclick="refreshInputs()">↻ Refresh Inputs</button>
+          <button class="primary" style="height:40px;" onclick="saveInputLabels()">Save Labels</button>
+        </div>
       </div>
 
       <div class="setting-block">
@@ -767,15 +770,18 @@ function renderInputs() {
     b.textContent = "Tap Refresh to load HDMI inputs";
     b.onclick = () => refreshInputs();
     row.appendChild(b);
-    return;
+  } else {
+    STATE.inputs.forEach((dev) => {
+      const b = document.createElement("button");
+      b.className = "input-chip" + (dev.connected ? " active" : "");
+      b.textContent = getInputLabel(dev);
+      b.onclick = () => sendCmd("lg_switch_input", { inputId: dev.id });
+      row.appendChild(b);
+    });
   }
-  STATE.inputs.forEach((dev) => {
-    const b = document.createElement("button");
-    b.className = "input-chip" + (dev.connected ? " active" : "");
-    b.textContent = getInputLabel(dev);
-    b.onclick = () => sendCmd("lg_switch_input", { inputId: dev.id });
-    row.appendChild(b);
-  });
+  if (!document.getElementById("settingsModal").classList.contains("hidden")) {
+    renderSettings();
+  }
 }
 
 function renderApps() {
@@ -947,9 +953,14 @@ function connectLiveWs() {
         STATE.onnConnected = Boolean(msg.onnConnected);
         renderAll();
       } else if (msg.type === "heartbeat") {
+        const wasLgReady = Boolean(STATE.heartbeat?.lgRegistered);
         STATE.onnConnected = Boolean(msg.onnConnected);
         STATE.heartbeat = msg.heartbeat;
         renderAll();
+        if (msg.heartbeat?.lgRegistered && (!wasLgReady || STATE.inputs.length === 0)) {
+          refreshInputs(true);
+          sendCmd("lg_get_volume", {}, true);
+        }
       } else if (msg.type === "inputs") {
         STATE.inputs = msg.inputs || [];
         renderInputs();
