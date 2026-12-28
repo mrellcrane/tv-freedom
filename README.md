@@ -8,11 +8,11 @@ See [AGENTS.md](./AGENTS.md) for full architecture details, rules, and always-on
 
 ## Current Status
 
-- **Active Phase:** Step 1 — Basic setup (Wi-Fi, updates, SIMPLINK, developer mode, and network debugging on the Onn)
+- **Active Phase:** Step 2 — Install Projectivy Launcher and test Home button takeover after a full restart
 - **Hardware Return Deadline:** Jan 31
 
 ### Build Progress
-- [ ] **Step 1:** Basic setup (Wi-Fi, updates, SIMPLINK, developer mode, network debugging on Onn)
+- [x] **Step 1:** Basic setup (Wi-Fi on same LAN, Onn updated to Android TV OS 14, LG SIMPLINK + Turn on via Wi-Fi ON, Onn HDMI-CEC ON, Developer Mode + Wireless Debugging ON)
 - [ ] **Step 2:** Install Projectivy Launcher and test Home button takeover after a restart
 - [ ] **Step 3:** Tiny Onn test app — feasibility tests (see checklist below)
 - [ ] **Step 4:** Pass/fail review before Jan 31 return deadline
