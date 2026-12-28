@@ -8,12 +8,12 @@ See [AGENTS.md](./AGENTS.md) for full architecture details, rules, and always-on
 
 ## Current Status
 
-- **Active Phase:** Step 2 — Install Projectivy Launcher and test Home button takeover after a full restart
+- **Active Phase:** Step 3 — Build and run tiny Onn feasibility test app (tests 3a, 3b, 3c)
 - **Hardware Return Deadline:** Jan 31
 
 ### Build Progress
 - [x] **Step 1:** Basic setup (Wi-Fi on same LAN, Onn updated to Android TV OS 14, LG SIMPLINK + Turn on via Wi-Fi ON, Onn HDMI-CEC ON, Developer Mode + Wireless Debugging ON)
-- [ ] **Step 2:** Install Projectivy Launcher and test Home button takeover after a restart
+- [x] **Step 2:** Projectivy Launcher installed from Play Store, Accessibility Service + Override current launcher ON — confirmed boots into Projectivy and intercepts Home button from other apps after a full restart (`launcherx` untouched)
 - [ ] **Step 3:** Tiny Onn test app — feasibility tests (see checklist below)
 - [ ] **Step 4:** Pass/fail review before Jan 31 return deadline
 - [ ] **Step 5:** Build Cloudflare Workers remote and connect to the Onn app

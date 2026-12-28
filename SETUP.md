@@ -47,3 +47,16 @@ This file records verified device details, network baseline info, settings chang
 - **How to undo Step 1:**
   - On the Onn, go to `Settings → System → Developer options` and toggle **Enable developer options** **OFF** (this disables Wireless debugging as well).
   - *(Reminder: turn off Wireless debugging once installation/testing is complete unless strictly required and approved.)*
+
+### Step 2 Changes & Verified Result (Launcher Test — PASSED)
+- **Installed:** **Projectivy Launcher** (from Google Play Store — avoids Android 14 Restricted Settings block on Accessibility Services).
+- **Settings changed on Onn:**
+  - Enabled Projectivy's Accessibility Service (`Projectivy Settings → Accessibility service → Show Accessibility settings → Services → Projectivy Launcher → Enable`).
+  - Enabled `Projectivy Settings → General → Override current launcher` (**ON**).
+  - Stock Google TV launcher (`com.google.android.apps.tv.launcherx`) was **not** disabled or removed.
+- **Verified after full restart (`Settings → System → Restart`):**
+  - Boots directly into Projectivy Launcher automatically.
+  - Projectivy Accessibility service stays **Enabled: Yes** and **Started: Yes**.
+  - Pressing **Home** from inside other apps returns directly to Projectivy Launcher.
+- **How to undo Step 2:**
+  - Disable Projectivy's Accessibility Service (`Settings → System → Accessibility → Services → Projectivy Launcher → Disable`) or uninstall Projectivy Launcher under `Settings → Apps`. Stock Google TV returns immediately.

@@ -19,6 +19,7 @@ Always follow these instructions, hardware constraints, architecture notes, buil
 - **Home LAN:** `10.0.0.0/24` (Gateway `10.0.0.1`), both TV and Onn on Wi-Fi (DHCP).
 - **LG 65UQ8000AUB:** Local IP `10.0.0.88` (DHCP), Wi-Fi MAC `88:16:5F:84:94:26`; `SIMPLINK (HDMI-CEC)` = ON (no separate Auto Power Sync toggle), `TV On With Mobile → Turn on via Wi-Fi` = ON.
 - **Onn 4K Plus (`Living Room`):** Android TV OS **14** (Build `URO4.260304.092.16202347`, patch Sep 1, 2026), local IP `10.0.0.35` (DHCP); `Enable HDMI-CEC` = ON; Developer Mode unlocked with Android 14 **Wireless debugging** enabled (temporary — turn off when setup/testing is done).
+- **Step 2 Launcher Test (PASSED):** Projectivy Launcher (installed from Google Play Store, Accessibility Service ON, `Override current launcher` ON) boots directly into Projectivy after a full restart, keeps Accessibility enabled/started, and intercepts the Home button from other apps without touching `com.google.android.apps.tv.launcherx`.
 - **Keep `SETUP.md` updated** whenever new verified hardware/network facts, settings changes, or undo steps are learned. Never hardcode IPs/MACs from `SETUP.md` into app source code.
 
 ---
@@ -61,8 +62,7 @@ Onn 4K Plus App (local agent + cached layout)
 - **LG webOS local control (SSAP):** Newer webOS firmware often prefers/requires `wss://` on port `3001` (with a self-signed cert) instead of plain `ws://` on port `3000`. Pairing prompts once on the TV and returns a reusable `client-key`. WebSocket SSAP can list inputs (`getExternalInputList`), switch inputs (`switchInput`), control volume/mute, and power the TV **off** (`system/turnOff`), but cannot power the TV **on** (the webOS server sleeps when the TV is off).
 - **Powering on:** Waking the Onn triggers HDMI-CEC (SIMPLINK) One Touch Play to power on the TV and switch to the Onn's HDMI port. Fallback is sending a LAN Wake-on-LAN (WOL) magic packet from the Onn to the LG TV's MAC address (requires LG "Turn on via Wi-Fi" / "Mobile TV On" enabled).
 
-### What Still Needs Testing (Validated in Steps 2 & 3)
-- Whether Projectivy Launcher reliably overrides the Home button after a full reboot on the Onn 4K Plus.
+### What Still Needs Testing (Validated in Step 3)
 - Whether the Onn app's foreground service and outbound WebSocket stay alive (or wake reliably) when the Onn is asleep or when the TV is on another HDMI input (e.g., Switch 2 / Xbox).
 - Whether Android TV Remote Protocol v2 works over `127.0.0.1` on the Onn 4K Plus across reboots.
 - Whether this specific LG 65UQ8000AUB firmware uses port `3001` (`wss`) or `3000` (`ws`), whether `getExternalInputList` reports live device names, and whether CEC wake + WOL fallback work reliably from cold standby.
