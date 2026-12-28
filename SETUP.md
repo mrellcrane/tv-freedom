@@ -60,3 +60,18 @@ This file records verified device details, network baseline info, settings chang
   - Pressing **Home** from inside other apps returns directly to Projectivy Launcher.
 - **How to undo Step 2:**
   - Disable Projectivy's Accessibility Service (`Settings → System → Accessibility → Services → Projectivy Launcher → Disable`) or uninstall Projectivy Launcher under `Settings → Apps`. Stock Google TV returns immediately.
+
+### Step 3 Progress (In Progress — Ready for Local MacBook Takeover)
+- **Built & pushed:**
+  - `test-app/` (zero-Gradle Android 14 APK, compiled via GitHub Actions run `52399591494` at commit `bbd4a04` with ATVRP v2 `X509ExtendedKeyManager` fix + `<queries>` for YouTube/Jellyfin/Spotify).
+  - `test-relay/server.py` (local LAN relay & web console, Python 3 stdlib only, Bearer token auth).
+- **Already done on user's MacBook (`10.0.0.159`):**
+  - `adb` (v37.0.3) installed via Homebrew and already paired with Onn (`10.0.0.35`) via Android 14 Wireless Debugging (`adb devices` auto-connects).
+  - Repo cloned at `~/tv-freedom`.
+- **What still needs to be run to finish Step 3:**
+  1. Download/install latest `TvFreedomTest.apk` from GitHub Actions run `52399591494` (or run `./test-app/build.sh` if Android SDK present; note `adb uninstall com.tvfreedom.testapp` before `adb install` when switching CI ephemeral debug keys).
+  2. Start `python3 ~/tv-freedom/test-relay/server.py` and launch the Onn app with its printed `adb shell am start` command.
+  3. **Test 3b:** Pair ATVRP v2 (`127.0.0.1:6467`, ask user for 6-char hex PIN on TV), verify control channel connects (`127.0.0.1:6466`), test D-pad/OK/Back/Home inside YouTube/Jellyfin/Spotify, and test reboot persistence.
+  4. **Test 3c:** Configure LG TV (`10.0.0.88`, MAC `88:16:5F:84:94:26`), pair over LAN (`wss://:3001` or `ws://:3000`, ask user to click Accept on LG TV), test `getExternalInputList`, `switchInput`, volume/mute, `powerOff`, and CEC wake + WOL power on.
+  5. **Test 3a:** Put Onn to sleep AND switch LG TV to another HDMI input, wait a couple minutes, verify heartbeats/ping + reliable wake back to Onn.
+  6. Update `README.md` checklist & `SETUP.md`, push to `main`, and pause for **Step 4** pass/fail review before Jan 31.
