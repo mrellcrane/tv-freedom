@@ -1,0 +1,13 @@
+TV Freedom — Third-Party Attribution
+
+The zero-Gradle Android APK build approach (`test-app/build.sh`) and the
+lightweight TV home screen UI concept draw inspiration from:
+
+  free-my-tv (https://github.com/simbasjungles/free-my-tv)
+  Licensed under the MIT License.
+
+Safety divergence: TV Freedom intentionally does NOT disable or remove
+`com.google.android.apps.tv.launcherx` and does NOT require keeping local
+ADB (`127.0.0.1:5555`) open. Home-button interception uses an Android
+AccessibilityService (`RemoteAccessibilityService`) with stock Google TV
+left intact.

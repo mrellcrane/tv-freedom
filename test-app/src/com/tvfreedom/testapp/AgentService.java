@@ -55,6 +55,9 @@ public final class AgentService extends Service {
 
     public static final String ACTION_RECONNECT = "com.tvfreedom.testapp.RECONNECT";
     public static final String ACTION_UI_UPDATE = "com.tvfreedom.testapp.UI_UPDATE";
+    public static final String ACTION_SWITCH_INPUT = "com.tvfreedom.testapp.SWITCH_INPUT";
+    public static final String ACTION_REFRESH_INPUTS = "com.tvfreedom.testapp.REFRESH_INPUTS";
+    public static final String ACTION_CONNECT_LG = "com.tvfreedom.testapp.CONNECT_LG";
 
     private static final Map<String, String[]> ALLOWED_APPS;
     static {
@@ -104,10 +107,17 @@ public final class AgentService extends Service {
     }
 
     public static String getStatusSummary() {
-        return "Relay: " + lastRelayState
-                + " (hb#" + heartbeatCount + ")"
-                + " | ATVRP: " + lastAtvState
-                + " | LG: " + lastLgState + (lastLgTransport.isEmpty() ? "" : " [" + lastLgTransport + "]");
+        return "Cloud: " + lastRelayState
+                + " | LG: " + lastLgState
+                + (lastLgTransport.isEmpty() ? "" : " [" + lastLgTransport + "]");
+    }
+
+    public static boolean isRelayConnected() {
+        return "connected".equals(lastRelayState);
+    }
+
+    public static boolean isLgReady() {
+        return "registered".equals(lastLgState);
     }
 
     @Override
@@ -140,6 +150,9 @@ public final class AgentService extends Service {
                 lastLgTransport = transport == null ? "" : transport;
                 notifyUi();
                 sendHeartbeatNow();
+                if (registered) {
+                    cmdExec.submit(AgentService.this::refreshAndCacheLgInputsQuietly);
+                }
             }
             @Override public void onClientKeySaved(String clientKey) {
                 Prefs.setLgClientKey(AgentService.this, clientKey);
@@ -176,11 +189,32 @@ public final class AgentService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_RECONNECT.equals(intent.getAction())) {
-            log("Manual reconnect requested.");
-            reconnectBackoffSec = 1;
-            closeRelayQuietly();
-            scheduleRelayConnect(0);
+        if (intent != null) {
+            String action = intent.getAction();
+            if (ACTION_RECONNECT.equals(action)) {
+                log("Manual reconnect requested.");
+                reconnectBackoffSec = 1;
+                closeRelayQuietly();
+                scheduleRelayConnect(0);
+            } else if (ACTION_SWITCH_INPUT.equals(action)) {
+                String inputId = intent.getStringExtra("inputId");
+                if (inputId != null && !inputId.trim().isEmpty()) {
+                    cmdExec.submit(() -> switchLgInputFromUi(inputId.trim()));
+                }
+            } else if (ACTION_REFRESH_INPUTS.equals(action)) {
+                cmdExec.submit(this::refreshAndCacheLgInputsQuietly);
+            } else if (ACTION_CONNECT_LG.equals(action)) {
+                cmdExec.submit(() -> {
+                    String ip = Prefs.getLgIp(this);
+                    if (!ip.isEmpty()) {
+                        try {
+                            lgClient.connect(ip, Prefs.getLgClientKey(this));
+                        } catch (Exception e) {
+                            log("LG connect from UI failed: " + e.getMessage());
+                        }
+                    }
+                });
+            }
         }
         return START_STICKY;
     }
@@ -527,6 +561,7 @@ public final class AgentService extends Service {
                         Prefs.setOnnInputId(this, oid);
                     }
                     log("Synced cloud config locally (" + args.toString().length() + " bytes)");
+                    notifyUi();
                     sendReply(id, cmd, true, "Config cached locally", null);
                     break;
                 }
@@ -539,7 +574,7 @@ public final class AgentService extends Service {
                 }
                 case "lg_list_inputs": {
                     JSONObject res = lgClient.listInputs();
-                    autoDetectOnnInputId(res);
+                    cacheInputsFromResponse(res);
                     sendReply(id, cmd, true, res, null);
                     break;
                 }
@@ -675,6 +710,62 @@ public final class AgentService extends Service {
         JSONArray arr = new JSONArray();
         for (JSONObject o : items) arr.put(o);
         return arr;
+    }
+
+    private void cacheInputsFromResponse(JSONObject res) {
+        if (res == null) return;
+        autoDetectOnnInputId(res);
+        JSONObject payload = res.optJSONObject("payload");
+        if (payload != null) {
+            JSONArray devices = payload.optJSONArray("devices");
+            if (devices != null) {
+                Prefs.setCachedInputsJson(this, devices.toString());
+                notifyUi();
+            }
+        }
+    }
+
+    private void refreshAndCacheLgInputsQuietly() {
+        try {
+            if (lgClient == null) return;
+            if (!lgClient.isRegistered()) {
+                String ip = Prefs.getLgIp(this);
+                String key = Prefs.getLgClientKey(this);
+                if (!ip.isEmpty() && !key.isEmpty()) {
+                    lgClient.connect(ip, key);
+                    Thread.sleep(900);
+                }
+            }
+            if (lgClient.isRegistered()) {
+                JSONObject res = lgClient.listInputs();
+                cacheInputsFromResponse(res);
+                log("Cached LG HDMI inputs for Home screen.");
+            }
+        } catch (Exception e) {
+            log("Refresh LG inputs failed: " + e.getMessage());
+        }
+    }
+
+    private void switchLgInputFromUi(String inputId) {
+        try {
+            if (lgClient == null) return;
+            if (!lgClient.isRegistered()) {
+                String ip = Prefs.getLgIp(this);
+                String key = Prefs.getLgClientKey(this);
+                if (!ip.isEmpty() && !key.isEmpty()) {
+                    lgClient.connect(ip, key);
+                    Thread.sleep(800);
+                }
+            }
+            if (lgClient.isRegistered()) {
+                lgClient.switchInput(inputId);
+                log("Home screen switched LG TV -> " + inputId);
+            } else {
+                log("Cannot switch input " + inputId + ": LG TV not connected.");
+            }
+        } catch (Exception e) {
+            log("Switch input error: " + e.getMessage());
+        }
     }
 
     private void autoDetectOnnInputId(JSONObject listInputsResp) {

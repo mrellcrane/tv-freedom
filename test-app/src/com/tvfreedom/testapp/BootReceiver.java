@@ -12,13 +12,11 @@ public final class BootReceiver extends BroadcastReceiver {
         if (intent == null) return;
         String action = intent.getAction();
         if (Intent.ACTION_BOOT_COMPLETED.equals(action) || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
-            if (!Prefs.getRelayUrl(context).isEmpty()) {
-                Intent svc = new Intent(context, AgentService.class);
-                if (Build.VERSION.SDK_INT >= 26) {
-                    context.startForegroundService(svc);
-                } else {
-                    context.startService(svc);
-                }
+            Intent svc = new Intent(context, AgentService.class);
+            if (Build.VERSION.SDK_INT >= 26) {
+                context.startForegroundService(svc);
+            } else {
+                context.startService(svc);
             }
         }
     }

@@ -3,6 +3,7 @@ package com.tvfreedom.testapp;
 import android.accessibilityservice.AccessibilityService;
 import android.content.Intent;
 import android.os.Build;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -14,13 +15,18 @@ import java.util.Map;
 import org.json.JSONArray;
 
 /**
- * Minimal AccessibilityService for Step 3b testing on Android TV OS 14 (API 34):
- * - Tests official API 33+ GLOBAL_ACTION_DPAD_* plus BACK and HOME without root or ADB.
+ * AccessibilityService for TV Freedom on Android TV OS 14 (API 34):
+ * - Injects D-pad, OK, Back, and Home globally without root or ADB.
  * - Exempts app launching from Android 14 Background Activity Launch (BAL) restrictions.
+ * - Safely intercepts stock Google TV launcher (launcherx) without disabling/removing it.
  */
 public final class RemoteAccessibilityService extends AccessibilityService {
     private static final String TAG = "TvFreedomTest";
+    private static final String STOCK_LAUNCHER_1 = "com.google.android.apps.tv.launcherx";
+    private static final String STOCK_LAUNCHER_2 = "com.google.android.tvlauncher";
+
     private static volatile RemoteAccessibilityService instance;
+    private static volatile long lastInterceptMs = 0L;
 
     private static final Map<String, Integer> ALLOWED_ACTIONS;
     static {
@@ -45,6 +51,10 @@ public final class RemoteAccessibilityService extends AccessibilityService {
             throw new IllegalStateException("RemoteAccessibilityService is not enabled/connected");
         }
         String k = keyName == null ? "" : keyName.trim().toUpperCase(Locale.US);
+        if ("HOME".equals(k) && Prefs.getOverrideHome(svc)) {
+            svc.launchHomeScreenNow();
+            return true;
+        }
         Integer action = ALLOWED_ACTIONS.get(k);
         if (action == null) {
             throw new IllegalArgumentException("Key not allowlisted for Accessibility: " + k);
@@ -77,16 +87,47 @@ public final class RemoteAccessibilityService extends AccessibilityService {
         return true;
     }
 
+    private void launchHomeScreenNow() {
+        Intent home = new Intent(this, MainActivity.class);
+        home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        startActivity(home);
+    }
+
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
         Log.i(TAG, "RemoteAccessibilityService connected.");
+        try {
+            Intent svc = new Intent(this, AgentService.class);
+            if (Build.VERSION.SDK_INT >= 26) {
+                startForegroundService(svc);
+            } else {
+                startService(svc);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to ensure AgentService on a11y connect: " + e.getMessage());
+        }
     }
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        // Not needed for Step 3 global actions
+        if (event == null) return;
+        if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+        if (!Prefs.getOverrideHome(this)) return;
+
+        CharSequence pkgCs = event.getPackageName();
+        if (pkgCs == null) return;
+        String pkg = pkgCs.toString();
+        if (STOCK_LAUNCHER_1.equals(pkg) || STOCK_LAUNCHER_2.equals(pkg)) {
+            long now = SystemClock.uptimeMillis();
+            if (now - lastInterceptMs < 400L) return;
+            lastInterceptMs = now;
+            Log.i(TAG, "Intercepted stock launcher (" + pkg + ") -> bringing TV Freedom Home to front.");
+            launchHomeScreenNow();
+        }
     }
 
     @Override

@@ -34,4 +34,10 @@ public final class Prefs {
 
     public static String getCachedConfigJson(Context ctx) { return sp(ctx).getString("cached_config_json", ""); }
     public static void setCachedConfigJson(Context ctx, String v) { sp(ctx).edit().putString("cached_config_json", v == null ? "" : v).apply(); }
+
+    public static String getCachedInputsJson(Context ctx) { return sp(ctx).getString("cached_inputs_json", ""); }
+    public static void setCachedInputsJson(Context ctx, String v) { sp(ctx).edit().putString("cached_inputs_json", v == null ? "" : v).apply(); }
+
+    public static boolean getOverrideHome(Context ctx) { return sp(ctx).getBoolean("override_home", true); }
+    public static void setOverrideHome(Context ctx, boolean v) { sp(ctx).edit().putBoolean("override_home", v).apply(); }
 }
