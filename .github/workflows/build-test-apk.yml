@@ -1,0 +1,39 @@
+name: Build Step 3 Test APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'test-app/**'
+      - '.github/workflows/build-test-apk.yml'
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Verify Android SDK platform 34 and build-tools 34
+        run: |
+          echo "ANDROID_HOME=${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+
+      - name: Build TvFreedomTest.apk (zero-Gradle)
+        run: |
+          chmod +x test-app/build.sh
+          ./test-app/build.sh
+
+      - name: Upload TvFreedomTest.apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TvFreedomTest-apk
+          path: test-app/TvFreedomTest.apk
+          retention-days: 30

@@ -67,6 +67,10 @@ Onn 4K Plus App (local agent + cached layout)
 - Whether Android TV Remote Protocol v2 works over `127.0.0.1` on the Onn 4K Plus across reboots.
 - Whether this specific LG 65UQ8000AUB firmware uses port `3001` (`wss`) or `3000` (`ws`), whether `getExternalInputList` reports live device names, and whether CEC wake + WOL fallback work reliably from cold standby.
 
+### Upstream Reference (`simbasjungles/free-my-tv`, MIT License)
+- We base our Android build approach (zero-Gradle `build.sh` using JDK + Android SDK build-tools) and our planned Step 6 custom home screen UI on [`simbasjungles/free-my-tv`](https://github.com/simbasjungles/free-my-tv) (MIT License — retain attribution).
+- **Mandatory safety divergence from upstream `free-my-tv`:** Never adopt `free-my-tv`'s default Google TV `HomeMode.java` flow that runs `pm disable-user` on `com.google.android.apps.tv.launcherx` or requires leaving local ADB (`127.0.0.1:5555`) open. Always use Accessibility-based Home-button interception (verified in Step 2) and keep `launcherx` untouched.
+
 ---
 
 ## 4. Build Order (One Step at a Time)
@@ -75,13 +79,13 @@ Onn 4K Plus App (local agent + cached layout)
 
 1. **Step 1 — Basic setup:** Wi-Fi, system updates, SIMPLINK (HDMI-CEC), Developer Mode, and Network Debugging on the Onn.
 2. **Step 2 — Launcher test:** Install Projectivy Launcher and test whether it takes over the Home button after a full restart.
-3. **Step 3 — Tiny Onn feasibility test app:** Build a minimal test app on the Onn to verify:
+3. **Step 3 — Tiny Onn feasibility test app:** Build a minimal test app on the Onn (using `free-my-tv`'s zero-Gradle `build.sh` style, compiled via GitHub Actions) to verify:
    - **(a)** Staying connected and/or waking reliably while the Onn is asleep or while the TV is on another HDMI input.
    - **(b)** Sending D-pad, OK, Back, and Home commands to other apps (e.g., YouTube, Jellyfin, Spotify).
    - **(c)** Pairing with the LG TV over LAN, listing/switching HDMI inputs, controlling volume/mute, and powering the TV off and back on (CEC + WOL fallback).
 4. **Step 4 — Pass/fail review:** Review Step 3 results against the **Jan 31** hardware return deadline before building more.
 5. **Step 5 — Cloud remote:** Build the Cloudflare Workers (+ Durable Objects) iPhone web remote and connect it to the Onn app.
-6. **Step 6 — Home screen:** Build the custom lightweight home screen (with local layout cache on the Onn), or keep Projectivy Launcher if it meets all goals.
+6. **Step 6 — Home screen:** Build the custom lightweight home screen (adapted from `free-my-tv`'s MIT UI with safe Accessibility Home interception, live LG HDMI inputs, and local layout cache on the Onn), or keep Projectivy Launcher if it meets all goals.
 
 ---
 

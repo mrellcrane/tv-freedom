@@ -1,0 +1,622 @@
+package com.tvfreedom.testapp;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.net.wifi.WifiManager;
+import android.os.Build;
+import android.os.IBinder;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import android.util.Log;
+import java.io.File;
+import java.net.URI;
+import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
+import java.util.Collections;
+import java.util.Date;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import org.json.JSONObject;
+
+/**
+ * Step 3 foreground agent service:
+ * - 3a: Holds persistent outbound WebSocket to the local test relay with heartbeats + wake tests.
+ * - 3b: Bridges allowlisted key commands to localhost Android TV Remote Protocol v2 (127.0.0.1).
+ * - 3c: Bridges allowlisted LG TV commands (wss://:3001 / ws://:3000) + CEC wake + WOL.
+ */
+public final class AgentService extends Service {
+    private static final String TAG = "TvFreedomTest";
+    private static final String CHANNEL_ID = "tvfreedom_test_agent";
+    private static final int NOTIF_ID = 3001;
+
+    public static final String ACTION_RECONNECT = "com.tvfreedom.testapp.RECONNECT";
+    public static final String ACTION_UI_UPDATE = "com.tvfreedom.testapp.UI_UPDATE";
+
+    private static final Map<String, String[]> ALLOWED_APPS;
+    static {
+        Map<String, String[]> m = new HashMap<>();
+        m.put("youtube", new String[]{"com.google.android.youtube.tv", "com.google.android.youtube"});
+        m.put("jellyfin", new String[]{"org.jellyfin.androidtv"});
+        m.put("spotify", new String[]{"com.spotify.tv.android", "com.spotify.music"});
+        m.put("self", new String[]{"com.tvfreedom.testapp"});
+        ALLOWED_APPS = Collections.unmodifiableMap(m);
+    }
+
+    private static final Deque<String> LOG_RING = new ArrayDeque<>();
+    private static volatile String lastRelayState = "stopped";
+    private static volatile String lastAtvState = "disconnected";
+    private static volatile String lastLgState = "disconnected";
+    private static volatile String lastLgTransport = "";
+    private static volatile long heartbeatCount = 0;
+
+    private final ExecutorService cmdExec = Executors.newSingleThreadExecutor();
+    private final ScheduledExecutorService sched = Executors.newSingleThreadScheduledExecutor();
+
+    private PowerManager.WakeLock partialWakeLock;
+    private WifiManager.WifiLock wifiLock;
+    private AtvRemoteClient atvClient;
+    private LgTvClient lgClient;
+
+    private volatile SimpleWebSocket relayWs;
+    private volatile boolean destroyed;
+    private volatile long startedElapsedMs;
+    private volatile int reconnectBackoffSec = 1;
+    private volatile boolean connectingRelay;
+
+    private final BroadcastReceiver powerStateReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            String action = intent == null ? "" : String.valueOf(intent.getAction());
+            log("SYS EVENT: " + action);
+            sendHeartbeatNow();
+        }
+    };
+
+    public static synchronized String getLogSnapshot() {
+        StringBuilder sb = new StringBuilder();
+        for (String line : LOG_RING) {
+            sb.append(line).append('\n');
+        }
+        return sb.toString();
+    }
+
+    public static String getStatusSummary() {
+        return "Relay: " + lastRelayState
+                + " (hb#" + heartbeatCount + ")"
+                + " | ATVRP: " + lastAtvState
+                + " | LG: " + lastLgState + (lastLgTransport.isEmpty() ? "" : " [" + lastLgTransport + "]");
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        startedElapsedMs = SystemClock.elapsedRealtime();
+        startAsForeground();
+        acquireLocksIfEnabled();
+
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_SCREEN_ON);
+        filter.addAction(Intent.ACTION_SCREEN_OFF);
+        filter.addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED);
+        registerReceiver(powerStateReceiver, filter);
+
+        File certDir = new File(getFilesDir(), "atvr");
+        atvClient = new AtvRemoteClient(certDir, new AtvRemoteClient.Events() {
+            @Override public void onLog(String message) { log(message); }
+            @Override public void onStateChanged(String state, boolean pairedReady) {
+                lastAtvState = state;
+                notifyUi();
+                sendHeartbeatNow();
+            }
+        });
+
+        lgClient = new LgTvClient(new LgTvClient.Events() {
+            @Override public void onLog(String message) { log(message); }
+            @Override public void onStateChanged(String state, boolean registered, String transport) {
+                lastLgState = state;
+                lastLgTransport = transport == null ? "" : transport;
+                notifyUi();
+                sendHeartbeatNow();
+            }
+            @Override public void onClientKeySaved(String clientKey) {
+                Prefs.setLgClientKey(AgentService.this, clientKey);
+                log("LG: saved reusable client-key locally.");
+            }
+        });
+
+        // Auto-reconnect ATVRP control channel if a saved pairing cert already exists (tests reboot persistence!)
+        if (new File(certDir, "atvr_client.cert.der").isFile()) {
+            cmdExec.submit(() -> {
+                try {
+                    atvClient.connectControl();
+                } catch (Exception e) {
+                    log("ATVRP auto-connect on start failed: " + e.getMessage());
+                }
+            });
+        }
+
+        // Auto-connect LG TV if already configured and paired
+        if (!Prefs.getLgIp(this).isEmpty() && !Prefs.getLgClientKey(this).isEmpty()) {
+            cmdExec.submit(() -> {
+                try {
+                    lgClient.connect(Prefs.getLgIp(this), Prefs.getLgClientKey(this));
+                } catch (Exception e) {
+                    log("LG auto-connect on start failed: " + e.getMessage());
+                }
+            });
+        }
+
+        sched.scheduleWithFixedDelay(this::heartbeatTick, 5, 10, TimeUnit.SECONDS);
+        log("AgentService started (API " + Build.VERSION.SDK_INT + ").");
+        scheduleRelayConnect(0);
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_RECONNECT.equals(intent.getAction())) {
+            log("Manual reconnect requested.");
+            reconnectBackoffSec = 1;
+            closeRelayQuietly();
+            scheduleRelayConnect(0);
+        }
+        return START_STICKY;
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @Override
+    public void onDestroy() {
+        destroyed = true;
+        try { unregisterReceiver(powerStateReceiver); } catch (Exception ignored) {}
+        closeRelayQuietly();
+        if (atvClient != null) atvClient.closeAll();
+        if (lgClient != null) lgClient.disconnect();
+        releaseLocks();
+        sched.shutdownNow();
+        cmdExec.shutdownNow();
+        lastRelayState = "stopped";
+        notifyUi();
+        super.onDestroy();
+    }
+
+    private void startAsForeground() {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (Build.VERSION.SDK_INT >= 26 && nm != null) {
+            NotificationChannel ch = new NotificationChannel(
+                    CHANNEL_ID, "TV Freedom Test Agent", NotificationManager.IMPORTANCE_LOW);
+            nm.createNotificationChannel(ch);
+        }
+        Notification.Builder nb = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, CHANNEL_ID)
+                : new Notification.Builder(this);
+        Notification n = nb
+                .setContentTitle("TV Freedom Step 3 Test Agent")
+                .setContentText("Testing persistent connection, ATVRP v2, and LG control")
+                .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                .setOngoing(true)
+                .build();
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        } else {
+            startForeground(NOTIF_ID, n);
+        }
+    }
+
+    private synchronized void acquireLocksIfEnabled() {
+        releaseLocks();
+        WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+        if (wm != null) {
+            int mode = Build.VERSION.SDK_INT >= 29
+                    ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+            wifiLock = wm.createWifiLock(mode, "tvfreedom:wifilock");
+            wifiLock.setReferenceCounted(false);
+            wifiLock.acquire();
+        }
+        if (Prefs.getHoldWakeLock(this)) {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null) {
+                partialWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tvfreedom:agent");
+                partialWakeLock.setReferenceCounted(false);
+                partialWakeLock.acquire();
+            }
+        }
+        log("Locks updated: wifiLock=ON, partialWakeLock=" + Prefs.getHoldWakeLock(this));
+    }
+
+    private synchronized void releaseLocks() {
+        if (partialWakeLock != null && partialWakeLock.isHeld()) {
+            try { partialWakeLock.release(); } catch (Exception ignored) {}
+        }
+        partialWakeLock = null;
+        if (wifiLock != null && wifiLock.isHeld()) {
+            try { wifiLock.release(); } catch (Exception ignored) {}
+        }
+        wifiLock = null;
+    }
+
+    private void scheduleRelayConnect(int delaySec) {
+        if (destroyed) return;
+        sched.schedule(this::connectRelayNow, delaySec, TimeUnit.SECONDS);
+    }
+
+    private void connectRelayNow() {
+        if (destroyed || connectingRelay) return;
+        SimpleWebSocket existing = relayWs;
+        if (existing != null && existing.isOpen()) return;
+
+        String url = Prefs.getRelayUrl(this);
+        String token = Prefs.getRelayToken(this);
+        if (url.isEmpty() || token.isEmpty()) {
+            lastRelayState = "unconfigured";
+            notifyUi();
+            return;
+        }
+
+        connectingRelay = true;
+        lastRelayState = "connecting";
+        notifyUi();
+        try {
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Authorization", "Bearer " + token);
+            headers.put("X-Device-Name", Build.MODEL);
+            SimpleWebSocket ws = new SimpleWebSocket(URI.create(url), false, headers, new SimpleWebSocket.Listener() {
+                @Override public void onOpen() {
+                    reconnectBackoffSec = 1;
+                    lastRelayState = "connected";
+                    log("Relay CONNECTED to " + url);
+                    notifyUi();
+                    sendHeartbeatNow();
+                }
+
+                @Override public void onMessage(String text) {
+                    cmdExec.submit(() -> handleRelayCommand(text));
+                }
+
+                @Override public void onClose(int code, String reason) {
+                    lastRelayState = "disconnected (" + code + ")";
+                    log("Relay CLOSED: code=" + code + " " + reason);
+                    notifyUi();
+                    scheduleReconnectWithBackoff();
+                }
+
+                @Override public void onError(Throwable t) {
+                    lastRelayState = "error";
+                    log("Relay ERROR: " + t.getMessage());
+                    notifyUi();
+                    scheduleReconnectWithBackoff();
+                }
+            });
+            relayWs = ws;
+            ws.connect(6000);
+        } catch (Exception e) {
+            relayWs = null;
+            lastRelayState = "retry (" + e.getMessage() + ")";
+            log("Relay connect failed: " + e.getMessage());
+            notifyUi();
+            scheduleReconnectWithBackoff();
+        } finally {
+            connectingRelay = false;
+        }
+    }
+
+    private void scheduleReconnectWithBackoff() {
+        if (destroyed) return;
+        int wait = reconnectBackoffSec;
+        reconnectBackoffSec = Math.min(reconnectBackoffSec * 2, 15);
+        scheduleRelayConnect(wait);
+    }
+
+    private void closeRelayQuietly() {
+        SimpleWebSocket s = relayWs;
+        relayWs = null;
+        if (s != null) s.close();
+    }
+
+    private void heartbeatTick() {
+        if (destroyed) return;
+        SimpleWebSocket s = relayWs;
+        if (s == null || !s.isOpen()) {
+            connectRelayNow();
+            return;
+        }
+        try {
+            s.sendPing("hb".getBytes());
+        } catch (Exception e) {
+            log("Relay ping failed: " + e.getMessage());
+            closeRelayQuietly();
+            scheduleReconnectWithBackoff();
+            return;
+        }
+        sendHeartbeatNow();
+    }
+
+    private void sendHeartbeatNow() {
+        SimpleWebSocket s = relayWs;
+        if (s == null || !s.isOpen()) return;
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            boolean interactive = pm != null && pm.isInteractive();
+            boolean idle = pm != null && pm.isDeviceIdleMode();
+            boolean ignoringOpt = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+
+            heartbeatCount++;
+            JSONObject hb = new JSONObject();
+            hb.put("type", "heartbeat");
+            hb.put("seq", heartbeatCount);
+            hb.put("ts", System.currentTimeMillis());
+            hb.put("uptimeSec", (SystemClock.elapsedRealtime() - startedElapsedMs) / 1000L);
+            hb.put("isInteractive", interactive);
+            hb.put("isDeviceIdle", idle);
+            hb.put("ignoringBatteryOpt", ignoringOpt);
+            hb.put("holdingWakeLock", Prefs.getHoldWakeLock(this));
+            hb.put("atvState", atvClient != null ? atvClient.getState() : "none");
+            hb.put("atvReady", atvClient != null && atvClient.isReady());
+            hb.put("lgState", lgClient != null ? lgClient.getState() : "none");
+            hb.put("lgRegistered", lgClient != null && lgClient.isRegistered());
+            hb.put("lgTransport", lgClient != null ? lgClient.getTransport() : "");
+            hb.put("lgIp", Prefs.getLgIp(this));
+            hb.put("lgMacConfigured", !Prefs.getLgMac(this).isEmpty());
+            hb.put("lgHasClientKey", !Prefs.getLgClientKey(this).isEmpty());
+            s.sendText(hb.toString());
+            notifyUi();
+        } catch (Exception e) {
+            log("Heartbeat send error: " + e.getMessage());
+        }
+    }
+
+    private void sendReply(String id, String cmd, boolean ok, Object data, String error) {
+        SimpleWebSocket s = relayWs;
+        if (s == null || !s.isOpen()) return;
+        try {
+            JSONObject resp = new JSONObject();
+            resp.put("type", "result");
+            resp.put("id", id);
+            resp.put("cmd", cmd);
+            resp.put("ok", ok);
+            if (data != null) resp.put("data", data);
+            if (error != null) resp.put("error", error);
+            s.sendText(resp.toString());
+        } catch (Exception ignored) {}
+    }
+
+    /** Strictly allowlisted command handler (no arbitrary shell commands, URLs, or intents). */
+    private void handleRelayCommand(String raw) {
+        String id = "";
+        String cmd = "";
+        try {
+            JSONObject msg = new JSONObject(raw);
+            id = msg.optString("id", "");
+            cmd = msg.optString("cmd", "");
+            JSONObject args = msg.optJSONObject("args");
+            if (args == null) args = new JSONObject();
+
+            log("CMD -> " + cmd);
+            switch (cmd) {
+                case "ping": {
+                    JSONObject d = new JSONObject();
+                    d.put("pongTs", System.currentTimeMillis());
+                    PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                    d.put("isInteractive", pm != null && pm.isInteractive());
+                    d.put("isDeviceIdle", pm != null && pm.isDeviceIdleMode());
+                    sendReply(id, cmd, true, d, null);
+                    break;
+                }
+                case "set_wakelock": {
+                    boolean enabled = args.optBoolean("enabled", true);
+                    Prefs.setHoldWakeLock(this, enabled);
+                    acquireLocksIfEnabled();
+                    sendReply(id, cmd, true, new JSONObject().put("holdingWakeLock", enabled), null);
+                    sendHeartbeatNow();
+                    break;
+                }
+                case "configure_lg": {
+                    String ip = args.optString("ip", "").trim();
+                    String mac = args.optString("mac", "").trim();
+                    if (!ip.isEmpty()) {
+                        if (!ip.matches("^\\d{1,3}(\\.\\d{1,3}){3}$")) {
+                            throw new IllegalArgumentException("Invalid IPv4 format");
+                        }
+                        Prefs.setLgIp(this, ip);
+                    }
+                    if (!mac.isEmpty()) {
+                        LgTvClient.buildWolMagicPacket(mac); // validate MAC format
+                        Prefs.setLgMac(this, mac);
+                    }
+                    log("Saved LG config: ip=" + Prefs.getLgIp(this) + " macSet=" + !Prefs.getLgMac(this).isEmpty());
+                    sendReply(id, cmd, true, new JSONObject().put("lgIp", Prefs.getLgIp(this)), null);
+                    sendHeartbeatNow();
+                    break;
+                }
+                case "atv_pair_start": {
+                    atvClient.startPairing();
+                    sendReply(id, cmd, true, "PIN should now be on TV screen", null);
+                    break;
+                }
+                case "atv_pair_pin": {
+                    String pin = args.optString("pin", "");
+                    atvClient.submitPairingPin(pin);
+                    sendReply(id, cmd, true, "ATVRP paired and control connecting", null);
+                    break;
+                }
+                case "atv_connect": {
+                    atvClient.connectControl();
+                    sendReply(id, cmd, true, "ATVRP control connecting", null);
+                    break;
+                }
+                case "atv_key": {
+                    String key = args.optString("key", "").toUpperCase(Locale.US);
+                    atvClient.sendKeyByName(key);
+                    sendReply(id, cmd, true, "Sent key " + key, null);
+                    break;
+                }
+                case "launch_app": {
+                    String appKey = args.optString("app", "").toLowerCase(Locale.US);
+                    String launched = launchAllowlistedApp(appKey);
+                    sendReply(id, cmd, true, "Launched " + launched, null);
+                    break;
+                }
+                case "lg_connect": {
+                    String ip = Prefs.getLgIp(this);
+                    if (ip.isEmpty()) throw new IllegalStateException("Set LG TV IP first");
+                    lgClient.connect(ip, Prefs.getLgClientKey(this));
+                    sendReply(id, cmd, true, "Connecting to LG TV at " + ip, null);
+                    break;
+                }
+                case "lg_list_inputs": {
+                    JSONObject res = lgClient.listInputs();
+                    sendReply(id, cmd, true, res, null);
+                    break;
+                }
+                case "lg_switch_input": {
+                    String inputId = args.optString("inputId", "");
+                    JSONObject res = lgClient.switchInput(inputId);
+                    sendReply(id, cmd, true, res, null);
+                    break;
+                }
+                case "lg_volume_up": {
+                    sendReply(id, cmd, true, lgClient.volumeUp(), null);
+                    break;
+                }
+                case "lg_volume_down": {
+                    sendReply(id, cmd, true, lgClient.volumeDown(), null);
+                    break;
+                }
+                case "lg_get_volume": {
+                    sendReply(id, cmd, true, lgClient.getVolume(), null);
+                    break;
+                }
+                case "lg_mute": {
+                    boolean mute = args.optBoolean("mute", true);
+                    sendReply(id, cmd, true, lgClient.setMute(mute), null);
+                    break;
+                }
+                case "lg_power_off": {
+                    sendReply(id, cmd, true, lgClient.powerOff(), null);
+                    break;
+                }
+                case "wake_screen": {
+                    String res = triggerAndroidScreenWake();
+                    sendReply(id, cmd, true, res, null);
+                    break;
+                }
+                case "wake_wol": {
+                    String mac = Prefs.getLgMac(this);
+                    String ip = Prefs.getLgIp(this);
+                    if (mac.isEmpty()) throw new IllegalStateException("Set LG TV MAC address first");
+                    String res = LgTvClient.sendWakeOnLan(mac, ip);
+                    log("WOL: " + res);
+                    sendReply(id, cmd, true, res, null);
+                    break;
+                }
+                case "wake_all": {
+                    StringBuilder summary = new StringBuilder();
+                    String mac = Prefs.getLgMac(this);
+                    if (!mac.isEmpty()) {
+                        try {
+                            summary.append("WOL: ").append(LgTvClient.sendWakeOnLan(mac, Prefs.getLgIp(this))).append("; ");
+                        } catch (Exception e) {
+                            summary.append("WOL err: ").append(e.getMessage()).append("; ");
+                        }
+                    }
+                    summary.append(triggerAndroidScreenWake()).append("; ");
+                    if (atvClient != null && atvClient.isReady()) {
+                        try {
+                            atvClient.sendKeyByName("WAKEUP");
+                            summary.append("ATVRP WAKEUP sent");
+                        } catch (Exception e) {
+                            summary.append("ATVRP err: ").append(e.getMessage());
+                        }
+                    } else {
+                        summary.append("ATVRP not connected");
+                    }
+                    log("WAKE_ALL: " + summary);
+                    sendReply(id, cmd, true, summary.toString(), null);
+                    break;
+                }
+                default:
+                    throw new IllegalArgumentException("Command not allowlisted: " + cmd);
+            }
+        } catch (Exception e) {
+            log("CMD ERR [" + cmd + "]: " + e.getMessage());
+            sendReply(id, cmd, false, null, e.getMessage());
+        }
+    }
+
+    private String launchAllowlistedApp(String appKey) {
+        String[] pkgs = ALLOWED_APPS.get(appKey);
+        if (pkgs == null) throw new IllegalArgumentException("App not allowlisted: " + appKey);
+        PackageManager pm = getPackageManager();
+        for (String pkg : pkgs) {
+            Intent i = pm.getLeanbackLaunchIntentForPackage(pkg);
+            if (i == null) i = pm.getLaunchIntentForPackage(pkg);
+            if (i != null) {
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+                return pkg;
+            }
+        }
+        throw new IllegalStateException("App not installed on Onn: " + appKey);
+    }
+
+    @SuppressWarnings("deprecation")
+    private String triggerAndroidScreenWake() {
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        if (pm != null) {
+            PowerManager.WakeLock wl = pm.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK
+                            | PowerManager.ACQUIRE_CAUSES_WAKEUP
+                            | PowerManager.ON_AFTER_RELEASE,
+                    "tvfreedom:screenwake");
+            wl.acquire(5000L);
+        }
+        Intent wakeIntent = new Intent(this, MainActivity.class);
+        wakeIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        wakeIntent.putExtra("wake_trigger", true);
+        startActivity(wakeIntent);
+        log("Triggered Android screen wake + MainActivity (HDMI-CEC One Touch Play)");
+        return "Screen wake lock + Activity wake triggered";
+    }
+
+    private void log(String message) {
+        String ts = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
+        String line = "[" + ts + "] " + message;
+        Log.i(TAG, line);
+        synchronized (LOG_RING) {
+            LOG_RING.addLast(line);
+            while (LOG_RING.size() > 60) LOG_RING.removeFirst();
+        }
+        notifyUi();
+        SimpleWebSocket s = relayWs;
+        if (s != null && s.isOpen()) {
+            try {
+                JSONObject ev = new JSONObject();
+                ev.put("type", "log");
+                ev.put("line", line);
+                s.sendText(ev.toString());
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void notifyUi() {
+        Intent i = new Intent(ACTION_UI_UPDATE);
+        i.setPackage(getPackageName());
+        sendBroadcast(i);
+    }
+}

@@ -1,0 +1,13 @@
+# Build outputs & local secrets (never commit APKs, keystores, or local env files)
+test-app/build/
+test-app/*.apk
+test-app/*.idsig
+*.keystore
+*.jks
+*.pem
+*.der
+.env
+.env.*
+__pycache__/
+*.pyc
+.DS_Store
