@@ -64,8 +64,13 @@ Onn 4K Plus App (local agent + cached layout)
 - **Staying connected while asleep or on another HDMI input (verified):** Foreground service (`specialUse`) with `PARTIAL_WAKE_LOCK` + `WIFI_MODE_FULL_LOW_LATENCY` stayed connected with zero drops through 2 minutes of TV standby (`ping` 10 ms), 60s on `HDMI_1` (`ping` 7 ms), and auto-started/reconnected after a full cold reboot (`BootReceiver`).
 
 ### What Still Needs Testing / Confirmation
-- Step 4 pass/fail go/no-go review before Jan 31.
-- Multi-hour / overnight standby reliability (to monitor during Step 5 Cloudflare Durable Objects testing).
+- Multi-hour / overnight standby reliability (monitor during normal daily use).
+
+### Cloud-Only Iteration Guide (For Remote / Mobile Antigravity Sessions)
+- **TV Home Screen UI:** Edit `cloud-remote/src/tv-home.ts` and update `TV_HOME_UPDATED` (the `TV_HOME_VERSION` hash updates automatically).
+- **iPhone Web Remote UI:** Edit `cloud-remote/src/ui.ts`.
+- **Verify & Ship:** Run `cd cloud-remote && npm run typecheck`, commit, and push to `main` (or merge PR to `main`). `.github/workflows/deploy-cloud-remote.yml` automatically deploys to Cloudflare Workers (~15s), and the Onn 4K Plus detects the new `TV_HOME_VERSION`, caches `/tv-home` locally for offline use, and hot-reloads the 65" TV automatically within ~25s — **no MacBook, no ADB, and no APK rebuild required**.
+- **Native Android changes (`test-app/`):** Rarely needed; only required for native Android/WebView bridge changes.
 
 ### Upstream Reference (`simbasjungles/free-my-tv`, MIT License)
 - We base our Android build approach (zero-Gradle `build.sh` using JDK + Android SDK build-tools) and our planned Step 6 custom home screen UI on [`simbasjungles/free-my-tv`](https://github.com/simbasjungles/free-my-tv) (MIT License — retain attribution).
