@@ -17,7 +17,7 @@
 import { CURATED_WALLPAPERS } from "./wallpapers";
 
 /** Update this timestamp whenever deploying a new TV Home UI (version hash updates automatically). */
-export const TV_HOME_UPDATED = "Dec 28, 5:53 PM";
+export const TV_HOME_UPDATED = "Dec 28, 5:54 PM";
 
 function computeVersionHash(str: string): string {
   let h = 2166136261;
@@ -696,8 +696,6 @@ const RAW_TV_HOME_HTML = `<!doctype html>
     <div class="topbar">
       <div class="brand-group">
         <div class="brand">TV Freedom</div>
-        <div id="cloudPill" class="pill"><span class="dot"></span>Cloud</div>
-        <div id="lgPill" class="pill"><span class="dot"></span>LG TV</div>
       </div>
       <div class="clock-group">
         <div id="clock" class="clock">--:--</div>
@@ -1275,12 +1273,15 @@ function tintGlass(hex) {
 
 function renderStatus() {
   const cPill = document.getElementById("cloudPill");
-  cPill.className = "pill" + (state.cloudConnected ? " ok" : "");
-  cPill.innerHTML = '<span class="dot"></span>' + (state.cloudConnected ? "Cloud" : "Offline");
-
+  if (cPill) {
+    cPill.className = "pill" + (state.cloudConnected ? " ok" : "");
+    cPill.innerHTML = '<span class="dot"></span>' + (state.cloudConnected ? "Cloud" : "Offline");
+  }
   const lPill = document.getElementById("lgPill");
-  lPill.className = "pill" + (state.lgReady ? " ok" : "");
-  lPill.innerHTML = '<span class="dot"></span>' + (state.lgReady ? "LG TV" : "LG Standby");
+  if (lPill) {
+    lPill.className = "pill" + (state.lgReady ? " ok" : "");
+    lPill.innerHTML = '<span class="dot"></span>' + (state.lgReady ? "LG TV" : "LG Standby");
+  }
 }
 
 function getVisibleInputs() {
