@@ -69,8 +69,8 @@ interface AdsbDbRoute {
   response?: {
     flightroute?: {
       airline?: { name?: string };
-      origin?: { iata_code?: string; municipality?: string };
-      destination?: { iata_code?: string; municipality?: string };
+      origin?: { iata_code?: string; municipality?: string; latitude?: number; longitude?: number };
+      destination?: { iata_code?: string; municipality?: string; latitude?: number; longitude?: number };
     };
   };
 }
@@ -257,11 +257,68 @@ async function geocodeCityCoords(query: string): Promise<{ lat: number; lon: num
   return { lat: first.latitude, lon: first.longitude };
 }
 
+function haversineMi(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const toRad = Math.PI / 180;
+  const dLat = (lat2 - lat1) * toRad;
+  const dLon = (lon2 - lon1) * toRad;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLon / 2) ** 2;
+  return 3958.8 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function bearingDeg(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const toRad = Math.PI / 180;
+  const p1 = lat1 * toRad;
+  const p2 = lat2 * toRad;
+  const dl = (lon2 - lon1) * toRad;
+  const y = Math.sin(dl) * Math.cos(p2);
+  const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+function isRoutePlausible(
+  planeLat: number,
+  planeLon: number,
+  heading: number | null,
+  origLat: unknown,
+  origLon: unknown,
+  destLat: unknown,
+  destLon: unknown
+): boolean {
+  const oLat = Number(origLat);
+  const oLon = Number(origLon);
+  const dLat = Number(destLat);
+  const dLon = Number(destLon);
+  if (!Number.isFinite(oLat) || !Number.isFinite(oLon) || !Number.isFinite(dLat) || !Number.isFinite(dLon)) {
+    return false;
+  }
+  const directMi = haversineMi(oLat, oLon, dLat, dLon);
+  const toPlaneMi = haversineMi(oLat, oLon, planeLat, planeLon);
+  const fromPlaneMi = haversineMi(planeLat, planeLon, dLat, dLon);
+
+  // Reject stale schedules in another region (e.g., LA -> SF or ATL -> PHL reported over Seattle)
+  if (toPlaneMi + fromPlaneMi > directMi * 1.28 + 55) {
+    return false;
+  }
+
+  // When cruising well away from both airports, reject obviously reversed return legs
+  if (heading !== null && toPlaneMi > 30 && fromPlaneMi > 30) {
+    const toDest = bearingDeg(planeLat, planeLon, dLat, dLon);
+    const diff = Math.abs(((heading - toDest + 540) % 360) - 180);
+    if (diff > 80) {
+      return false;
+    }
+  }
+  return true;
+}
+
 async function fetchAdsbNearby(lat: number, lon: number, radiusNm: number): Promise<RawAircraft[]> {
   const endpoints = [
     `https://opendata.adsb.fi/api/v2/lat/${lat}/lon/${lon}/dist/${radiusNm}`,
     `https://api.adsb.lol/v2/lat/${lat}/lon/${lon}/dist/${radiusNm}`,
   ];
+  let fallbackEmpty: RawAircraft[] = [];
   for (const url of endpoints) {
     try {
       const resp = await fetch(url, {
@@ -271,15 +328,23 @@ async function fetchAdsbNearby(lat: number, lon: number, radiusNm: number): Prom
       if (!resp.ok) continue;
       const data = (await resp.json()) as AdsbResponse;
       const list = data.ac || data.aircraft;
-      if (Array.isArray(list)) return list;
+      if (Array.isArray(list)) {
+        if (list.length > 0) return list;
+        fallbackEmpty = list;
+      }
     } catch {
       // Try fallback ADS-B source
     }
   }
-  return [];
+  return fallbackEmpty;
 }
 
-async function lookupRoute(callsign: string): Promise<{
+async function lookupRoute(
+  callsign: string,
+  planeLat: number,
+  planeLon: number,
+  heading: number | null
+): Promise<{
   airline: string;
   origin: string;
   originCity: string;
@@ -297,8 +362,24 @@ async function lookupRoute(callsign: string): Promise<{
     const data = (await resp.json()) as AdsbDbRoute;
     const fr = data.response?.flightroute;
     if (!fr) return null;
+
+    const airline = String(fr.airline?.name || "").trim();
+    const plausible = isRoutePlausible(
+      planeLat,
+      planeLon,
+      heading,
+      fr.origin?.latitude,
+      fr.origin?.longitude,
+      fr.destination?.latitude,
+      fr.destination?.longitude
+    );
+    if (!plausible) {
+      // Keep airline name if useful, but drop the stale/impossible city pair!
+      return { airline, origin: "", originCity: "", dest: "", destCity: "" };
+    }
+
     return {
-      airline: String(fr.airline?.name || "").trim(),
+      airline,
       origin: String(fr.origin?.iata_code || "").trim(),
       originCity: String(fr.origin?.municipality || "").trim(),
       dest: String(fr.destination?.iata_code || "").trim(),
@@ -370,12 +451,16 @@ export async function getOverheadPlanes(request: Request, cityOverride: string):
     top3Raw.map(async (entry, idx): Promise<OverheadPlane> => {
       const a = entry.raw;
       const callsign = String(a.flight || a.r || "").trim().toUpperCase();
-      const route = idx < 2 ? await lookupRoute(callsign) : null;
+      const heading = Number.isFinite(Number(a.track)) ? Math.round(Number(a.track)) : 0;
+      const validHeading = Number.isFinite(Number(a.track)) ? heading : null;
+      const route =
+        idx < 2 && typeof a.lat === "number" && typeof a.lon === "number"
+          ? await lookupRoute(callsign, a.lat, a.lon, validHeading)
+          : null;
       const airline = route?.airline || "";
       const aircraft = friendlyAircraftName(String(a.desc || ""), String(a.t || ""));
       const altFt = Math.round(Number(a.alt_baro) / 100) * 100;
       const speedMph = Number.isFinite(Number(a.gs)) ? Math.round(Number(a.gs) * 1.15078) : 0;
-      const heading = Number.isFinite(Number(a.track)) ? Math.round(Number(a.track)) : 0;
 
       return {
         callsign,
