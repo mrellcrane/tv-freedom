@@ -7,6 +7,9 @@
  * — zero APK rebuilds, zero ADB, zero MacBook required!
  */
 
+/** Update this timestamp whenever deploying a new TV Home UI (version hash updates automatically). */
+export const TV_HOME_UPDATED = "Dec 28, 4:02 PM";
+
 function computeVersionHash(str: string): string {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) {
@@ -93,6 +96,18 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       color: #86efac;
     }
     .pill.ok .dot { background: #22c55e; }
+    .ver-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      color: #94a3b8;
+    }
     .clock {
       font-size: 28px;
       font-weight: 300;
@@ -332,6 +347,7 @@ const RAW_TV_HOME_HTML = `<!doctype html>
         <div class="brand">TV Freedom</div>
         <div id="cloudPill" class="pill"><span class="dot"></span>Cloud</div>
         <div id="lgPill" class="pill"><span class="dot"></span>LG TV</div>
+        <div id="verPill" class="ver-pill">__TV_HOME_VER__ · __TV_HOME_UPDATED__</div>
       </div>
       <div id="clock" class="clock">--:--</div>
     </div>
@@ -743,5 +759,7 @@ pullState();
 </body>
 </html>`;
 
-export const TV_HOME_VERSION = computeVersionHash(RAW_TV_HOME_HTML);
-export const TV_HOME_HTML = RAW_TV_HOME_HTML.replace("__TV_HOME_VER__", TV_HOME_VERSION);
+export const TV_HOME_VERSION = computeVersionHash(RAW_TV_HOME_HTML + TV_HOME_UPDATED);
+export const TV_HOME_HTML = RAW_TV_HOME_HTML
+  .replace(/__TV_HOME_VER__/g, TV_HOME_VERSION)
+  .replace(/__TV_HOME_UPDATED__/g, TV_HOME_UPDATED);
