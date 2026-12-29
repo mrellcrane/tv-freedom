@@ -103,17 +103,19 @@ This file records verified device details, network baseline info, settings chang
   - Delete Worker: `cd ~/tv-freedom/cloud-remote && ./node_modules/.bin/wrangler delete`
   - Uninstall Onn app: `adb uninstall com.tvfreedom.testapp` (or via Onn Settings → Apps).
 
-### Step 6 Changes & Verified Results (Custom TV Freedom Home Screen — PASSED)
-- **Installed:** Final polished **TV Freedom** APK (`com.tvfreedom.testapp`, GitHub Actions run `52411213543`, commit `1d26bed`), full-screen `NoActionBar`, MIT attribution in `NOTICE`.
+### Step 6 Changes & Verified Results (Cloud-Served, Offline-Cached TV Freedom Home Screen — PASSED)
+- **Installed:** Final **TV Freedom** APK (`com.tvfreedom.testapp`, GitHub Actions run `52412643822`, commit `477b2e9`), full-screen locked-down WebView with allowlisted `window.TvFreedom` JS bridge, MIT attribution in `NOTICE`.
+- **Cloud-Served + Offline-Cached TV UI (`cloud-remote/src/tv-home.ts`):**
+  - Served at authenticated `GET /tv-home` (`Bearer DEVICE_TOKEN`), auto-versioned via content hash (`X-Tv-Home-Version`).
+  - Onn caches the HTML to `filesDir/tv_home.html` for instant 100% offline boot & local LAN LG HDMI switching.
+  - Verified live zero-touch cloud hot-reload (`v-f5c9d30c → v-a93d2dee` in 62 ms) after deploying a CSS edit to Cloudflare — **no MacBook, no ADB, and no APK rebuild needed for future TV home screen iterations!**
 - **Settings changed on Onn:**
   - Switched `secure enabled_accessibility_services` to `com.tvfreedom.testapp/com.tvfreedom.testapp.RemoteAccessibilityService` (Projectivy remains installed as a fallback if ever needed; stock `com.google.android.apps.tv.launcherx` remains completely untouched).
-- **Verified after full cold reboot (`adb reboot`):**
-  - Boots directly into **TV Freedom** home screen (`mCurrentFocus = com.tvfreedom.testapp/.MainActivity`).
-  - Auto-connects to Cloudflare (`● Cloud`) and syncs cloud config (`301 bytes`).
-  - Renders **Jellyfin**, **YouTube**, and **Spotify** cards plus cached **`Switch2 Game Console` (`HDMI 1`)** (with Onn's own `HDMI 2` auto-hidden).
-  - Intercepts physical Home button presses from inside apps (verified from YouTube) directly back to **TV Freedom**.
+- **Verified:**
+  - Boots directly into **TV Freedom** home screen (`mCurrentFocus = com.tvfreedom.testapp/.MainActivity`), auto-connects to Cloudflare (`● Cloud`) and LG TV (`● LG TV`), caches cloud apps + HDMI inputs, and intercepts physical Home button presses from other apps.
 - **Cloud-only future development (no MacBook required):**
-  - Added `.github/workflows/deploy-cloud-remote.yml` — typechecks `cloud-remote/` on every push to `main` and automatically deploys to Cloudflare Workers once `CLOUDFLARE_API_TOKEN` is added to GitHub repo secrets (`Settings → Secrets and variables → Actions`).
+  - Edit `cloud-remote/src/tv-home.ts` (TV home screen) or `cloud-remote/src/ui.ts` (iPhone remote) from any cloud Antigravity session and push to `main`.
+  - `.github/workflows/deploy-cloud-remote.yml` typechecks and automatically deploys to Cloudflare Workers once `CLOUDFLARE_API_TOKEN` is added to GitHub repo secrets (`Settings → Secrets and variables → Actions`).
 - **How to undo Step 6 / Restore Projectivy or Stock Google TV:**
   - Inside **TV Freedom → Status & Setup**, tap **Pause Home Override** to temporarily return to stock Google TV, OR disable `TV Freedom` under `Settings → System → Accessibility → Services`.
   - To re-enable Projectivy instead: enable **Projectivy Launcher** under `Settings → System → Accessibility → Services`.

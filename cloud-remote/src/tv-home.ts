@@ -112,8 +112,9 @@ const RAW_TV_HOME_HTML = `<!doctype html>
     .row-scroll {
       display: flex;
       align-items: center;
-      gap: 22px;
-      padding: 8px 6px 26px;
+      gap: 24px;
+      padding: 16px 18px 28px;
+      margin: -8px -12px 0;
       overflow-x: auto;
       scrollbar-width: none;
     }
