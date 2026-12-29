@@ -17,7 +17,7 @@
 import { CURATED_WALLPAPERS } from "./wallpapers";
 
 /** Update this timestamp whenever deploying a new TV Home UI (version hash updates automatically). */
-export const TV_HOME_UPDATED = "Dec 28, 5:45 PM";
+export const TV_HOME_UPDATED = "Dec 28, 5:50 PM";
 
 function computeVersionHash(str: string): string {
   let h = 2166136261;
@@ -1616,11 +1616,23 @@ window.addEventListener("keydown", (e) => {
 
 let lastCloudConnected = false;
 let lastWeatherFetchAt = 0;
+let selfReloadRequested = false;
 window.onTvFreedomState = function (next) {
   if (!next || typeof next !== "object") return;
   const wasConnected = lastCloudConnected;
   state = { ...state, ...next };
   lastCloudConnected = Boolean(state.cloudConnected);
+  if (
+    bridge &&
+    !selfReloadRequested &&
+    typeof state.tvHomeVersion === "string" &&
+    state.tvHomeVersion &&
+    state.tvHomeVersion !== "__TV_HOME_VER__"
+  ) {
+    selfReloadRequested = true;
+    bridge.reconnectAll();
+    return;
+  }
   renderStatus();
   renderRows(false);
   if (lastCloudConnected && (!wasConnected || !currentPhotoUrl || bingLoadedCount === 0)) {
