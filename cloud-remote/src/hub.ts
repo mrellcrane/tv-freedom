@@ -438,10 +438,23 @@ export class TvHub extends DurableObject<Env> {
         this.ctx.storage.put("lastHeartbeatAt", Date.now()),
       ]);
       // Auto-push updated TV Home UI version after a Cloudflare Worker deploy!
-      const reportedVer = typeof msg.tvHomeVersion === "string" ? msg.tvHomeVersion : "";
-      if (reportedVer && reportedVer !== TV_HOME_VERSION) {
+      const reportedVer = typeof msg.tvHomeVersion === "string" ? msg.tvHomeVersion.trim() : "";
+      if (reportedVer !== TV_HOME_VERSION) {
         const cfg = await this.loadConfig();
-        await this.pushConfigToOnn(cfg);
+        try {
+          ws.send(
+            JSON.stringify({
+              id: `cfg_${Date.now().toString(36)}`,
+              cmd: "sync_config",
+              args: { ...cfg, tvHomeVersion: TV_HOME_VERSION },
+            })
+          );
+          await this.appendLog(
+            `[${new Date().toISOString().slice(11, 19)}] CLOUD: Pushed TV Home update (${reportedVer || "none"} -> ${TV_HOME_VERSION})`
+          );
+        } catch {
+          await this.pushConfigToOnn(cfg);
+        }
       }
       this.broadcastUi({ type: "heartbeat", heartbeat: msg, onnConnected: true });
       return;

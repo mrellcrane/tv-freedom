@@ -13,7 +13,7 @@
 import { CURATED_WALLPAPERS } from "./wallpapers";
 
 /** Update this timestamp whenever deploying a new TV Home UI (version hash updates automatically). */
-export const TV_HOME_UPDATED = "Dec 28, 4:20 PM";
+export const TV_HOME_UPDATED = "Dec 28, 4:34 PM";
 
 function computeVersionHash(str: string): string {
   let h = 2166136261;
@@ -54,7 +54,7 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       background: linear-gradient(135deg, #060a13 0%, #0f172a 52%, #111c33 100%);
     }
 
-    /* Full-bleed crossfading wallpaper stage */
+    /* Full-bleed preloaded double-buffered wallpaper stage */
     .bg-stage {
       position: fixed;
       inset: 0;
@@ -69,12 +69,16 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       height: 100%;
       object-fit: cover;
       opacity: 0;
+      z-index: 1;
       transform: scale(1.0);
-      transition: opacity 1.6s ease-in-out;
+      transition: opacity 1.5s ease-in-out;
       will-change: opacity, transform;
     }
     .bg-img.visible {
       opacity: 1;
+    }
+    .bg-img.front {
+      z-index: 2;
     }
     .bg-img.drift {
       animation: kenBurns 34s linear forwards;
@@ -84,21 +88,20 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       to { transform: scale(1.055); }
     }
 
-    /* Cinematic gradient scrim: keeps upper landscape bright, lower UI effortless to read */
+    /* Cinematic gradient scrim: keeps upper landscape vivid, lower UI crisp */
     .bg-scrim {
       position: fixed;
       inset: 0;
       z-index: 1;
       pointer-events: none;
       background:
-        radial-gradient(ellipse at 50% 28%, rgba(4, 8, 18, 0.04) 0%, rgba(4, 8, 18, 0.34) 100%),
         linear-gradient(
           180deg,
-          rgba(4, 8, 18, 0.42) 0%,
-          rgba(4, 8, 18, 0.06) 24%,
-          rgba(4, 8, 18, 0.14) 44%,
-          rgba(4, 8, 18, 0.56) 68%,
-          rgba(4, 8, 18, 0.86) 100%
+          rgba(4, 8, 18, 0.34) 0%,
+          rgba(4, 8, 18, 0.02) 22%,
+          rgba(4, 8, 18, 0.06) 44%,
+          rgba(4, 8, 18, 0.48) 70%,
+          rgba(4, 8, 18, 0.80) 100%
         );
     }
 
@@ -508,8 +511,8 @@ const RAW_TV_HOME_HTML = `<!doctype html>
 </head>
 <body>
   <div id="bgStage" class="bg-stage">
-    <img id="bg0" class="bg-img" alt="" decoding="async" />
-    <img id="bg1" class="bg-img" alt="" decoding="async" />
+    <img id="bg0" class="bg-img" alt="" decoding="async" referrerpolicy="no-referrer" />
+    <img id="bg1" class="bg-img" alt="" decoding="async" referrerpolicy="no-referrer" />
   </div>
   <div class="bg-scrim"></div>
 
@@ -595,16 +598,20 @@ let modalIdx = 0;
 let toastTimer = null;
 let lastGridKey = "";
 
-/* ==================== Shuffling Wallpaper Engine ==================== */
+/* ==================== Preloaded Zero-Delay Wallpaper Engine ==================== */
 let wallpaperPool = FALLBACK_WALLPAPERS.slice();
 let wallpaperDeck = [];
-let activeBgSlot = 0;
+let activeBgSlot = -1;
+let preloadedSlot = -1;
+let preloadedItem = null;
 let currentPhotoUrl = "";
 let currentPhotoMeta = null;
 let bingLoadedCount = 0;
+let lastPhotoError = "";
 let shuffleTimer = null;
+let fadeFinishTimer = null;
 let hiddenAt = 0;
-let swapSeq = 0;
+let loadSeq = 0;
 
 function shuffleArray(list) {
   const arr = list.slice();
@@ -644,56 +651,123 @@ function updatePhotoCaption(item) {
   el.textContent = parts.join(" · ");
 }
 
-function showWallpaper(item, retriesLeft, mySeq) {
-  if (!item || !item.url) return;
-  const loader = new Image();
-  loader.referrerPolicy = "no-referrer";
-  loader.onload = () => {
-    if (mySeq !== swapSeq) return;
-    const apply = () => {
-      if (mySeq !== swapSeq) return;
-      const nextSlot = activeBgSlot === 0 ? 1 : 0;
-      const incoming = document.getElementById("bg" + nextSlot);
-      const outgoing = document.getElementById("bg" + activeBgSlot);
-      if (!incoming || !outgoing) return;
+function getHiddenSlot() {
+  return activeBgSlot === 0 ? 1 : 0;
+}
 
-      incoming.classList.remove("drift", "visible");
-      incoming.src = item.url;
-      // Force layout reflow so Ken Burns drift restarts cleanly from scale(1.0)
-      void incoming.offsetWidth;
-      incoming.classList.add("visible", "drift");
-      outgoing.classList.remove("visible");
+function loadIntoSlot(slot, item, retriesLeft, mySeq, onReady) {
+  const el = document.getElementById("bg" + slot);
+  if (!el || !item || !item.url) return;
 
-      activeBgSlot = nextSlot;
-      currentPhotoUrl = item.url;
-      currentPhotoMeta = item;
-      updatePhotoCaption(item);
+  el.onload = null;
+  el.onerror = null;
+  el.classList.remove("visible", "front", "drift");
+
+  el.onload = () => {
+    if (mySeq !== loadSeq) return;
+    el.onload = null;
+    el.onerror = null;
+    lastPhotoError = "";
+    const done = () => {
+      if (mySeq !== loadSeq) return;
+      onReady(slot, item);
     };
-    if (typeof loader.decode === "function") {
-      loader.decode().then(apply, apply);
+    if (typeof el.decode === "function") {
+      el.decode().then(done, done);
     } else {
-      apply();
+      done();
     }
   };
-  loader.onerror = () => {
-    if (mySeq !== swapSeq) return;
+
+  el.onerror = () => {
+    if (mySeq !== loadSeq) return;
+    el.onload = null;
+    el.onerror = null;
+    lastPhotoError = "Failed: " + (item.title || item.url);
     if (retriesLeft > 0) {
-      const next = nextPhotoFromDeck();
-      if (next) showWallpaper(next, retriesLeft - 1, mySeq);
+      const fallback = nextPhotoFromDeck();
+      if (fallback) {
+        loadIntoSlot(slot, fallback, retriesLeft - 1, mySeq, onReady);
+      }
     }
   };
-  loader.src = item.url;
+
+  // Load directly on the real DOM <img> so WebView LOAD_NO_CACHE never downloads twice
+  el.src = item.url;
+}
+
+function preloadNextInBackground() {
+  if (document.hidden || activeBgSlot === -1) return;
+  const hidden = getHiddenSlot();
+  if (preloadedSlot === hidden && preloadedItem) return;
+  const next = nextPhotoFromDeck();
+  if (!next) return;
+  const mySeq = ++loadSeq;
+  preloadedSlot = -1;
+  preloadedItem = null;
+  loadIntoSlot(hidden, next, 4, mySeq, (readySlot, readyItem) => {
+    preloadedSlot = readySlot;
+    preloadedItem = readyItem;
+  });
+}
+
+function revealSlot(slot, item) {
+  const incoming = document.getElementById("bg" + slot);
+  if (!incoming) return;
+  const prevSlot = activeBgSlot;
+  const outgoing = prevSlot >= 0 && prevSlot !== slot ? document.getElementById("bg" + prevSlot) : null;
+
+  clearTimeout(fadeFinishTimer);
+  if (preloadedSlot === slot) {
+    preloadedSlot = -1;
+    preloadedItem = null;
+  }
+
+  // Place incoming cleanly on top while outgoing stays 100% opaque underneath (zero dark gap!)
+  if (outgoing) outgoing.classList.remove("front");
+  incoming.classList.remove("drift", "visible");
+  incoming.classList.add("front");
+  void incoming.offsetWidth;
+  incoming.classList.add("visible", "drift");
+
+  activeBgSlot = slot;
+  currentPhotoUrl = item.url;
+  currentPhotoMeta = item;
+  updatePhotoCaption(item);
+
+  fadeFinishTimer = setTimeout(() => {
+    incoming.classList.remove("front");
+    if (outgoing) {
+      outgoing.classList.remove("visible", "drift", "front");
+    }
+    preloadNextInBackground();
+  }, 1650);
 }
 
 function advanceWallpaper(manual) {
-  swapSeq += 1;
-  const item = nextPhotoFromDeck();
-  if (!item) return;
-  showWallpaper(item, 4, swapSeq);
   if (manual) {
-    showToast("Next wallpaper…");
     restartShuffleTimer();
   }
+  // Instant 0ms crossfade when next photo is already preloaded in the hidden DOM layer!
+  if (preloadedSlot !== -1 && preloadedItem && preloadedSlot !== activeBgSlot) {
+    const slot = preloadedSlot;
+    const item = preloadedItem;
+    revealSlot(slot, item);
+    if (manual) showToast(item.title || "Next photo");
+    return;
+  }
+
+  // Initial load or rapid manual skip: load directly into hidden slot while current stays visible
+  const item = nextPhotoFromDeck();
+  if (!item) return;
+  const targetSlot = getHiddenSlot();
+  const mySeq = ++loadSeq;
+  preloadedSlot = -1;
+  preloadedItem = null;
+  if (manual) showToast("Loading next photo…");
+  loadIntoSlot(targetSlot, item, 4, mySeq, (readySlot, readyItem) => {
+    revealSlot(readySlot, readyItem);
+  });
 }
 
 function restartShuffleTimer() {
@@ -720,12 +794,12 @@ async function refreshWallpaperFeed() {
 
     wallpaperPool = valid;
     bingLoadedCount = typeof data.bingCount === "number" ? data.bingCount : 0;
+    wallpaperDeck = shuffleArray(wallpaperPool);
 
-    // Front-load a shuffled mix of fresh Bing Daily + Curated items on next cycle
-    const freshDeck = shuffleArray(wallpaperPool);
-    wallpaperDeck = freshDeck;
-    if (!currentPhotoUrl) {
+    if (activeBgSlot === -1) {
       advanceWallpaper(false);
+    } else if (preloadedSlot === -1) {
+      preloadNextInBackground();
     }
   } catch {
     // Offline or unreachable — keep curated gallery or dark gradient seamlessly
@@ -744,6 +818,8 @@ document.addEventListener("visibilitychange", () => {
     hiddenAt = 0;
     if (awayMs >= 8000) {
       advanceWallpaper(false);
+    } else if (activeBgSlot >= 0 && preloadedSlot === -1) {
+      preloadNextInBackground();
     }
     restartShuffleTimer();
   }
@@ -991,6 +1067,7 @@ function openStatusModal() {
   const wpInfo = currentPhotoMeta
     ? (currentPhotoMeta.source + " — " + currentPhotoMeta.title + " (" + wallpaperPool.length + " photos, " + bingLoadedCount + " Bing Daily)")
     : ("Loading (" + wallpaperPool.length + " photos)");
+  const nextInfo = preloadedItem ? ("Ready: " + preloadedItem.title) : "Preloading…";
   pre.textContent =
     "Cloud: " + (state.cloudConnected ? "Connected" : "Offline") +
     " | LG TV: " + (state.lgReady ? "Ready" : state.lgState) +
@@ -998,7 +1075,8 @@ function openStatusModal() {
     "\\nHome Override: " + (state.overrideHome ? "ON" : "Paused") +
     " | LG IP: " + (state.lgIp || "(not set)") +
     "\\nWallpaper: " + wpInfo +
-    "\\n\\nRecent Log:\\n" + (state.logs || "(no logs yet)");
+    "\\nNext Photo: " + nextInfo + (lastPhotoError ? (" | " + lastPhotoError) : "") +
+    "\\n\\nRecent Log (newest at bottom):\\n" + (state.logs || "(no logs yet)");
   body.appendChild(pre);
 
   const actions = document.getElementById("modalActions");
@@ -1025,6 +1103,7 @@ function openStatusModal() {
   modalOpen = true;
   modalIdx = 2;
   document.getElementById("modalBg").classList.add("open");
+  requestAnimationFrame(() => { pre.scrollTop = pre.scrollHeight; });
   applyModalFocus();
 }
 

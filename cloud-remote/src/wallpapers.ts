@@ -155,19 +155,19 @@ export const CURATED_WALLPAPERS: WallpaperItem[] = [
     source: "Curated",
   },
   {
-    url: "https://images.unsplash.com/photo-1501785888041-af3ef285b470?auto=format&fit=crop&w=1920&q=85",
+    url: "https://images.unsplash.com/photo-1501785888041-af3ef285b470?auto=format&fit=crop&w=1920&q=75&fm=webp",
     title: "Alpine Lake Reflection",
     credit: "Unsplash",
     source: "Curated",
   },
   {
-    url: "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1920&q=85",
+    url: "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1920&q=75&fm=webp",
     title: "Misty Mountain Peaks",
     credit: "Unsplash",
     source: "Curated",
   },
   {
-    url: "https://images.unsplash.com/photo-1506748686214-e9df14d4d9d0?auto=format&fit=crop&w=1920&q=85",
+    url: "https://images.unsplash.com/photo-1506748686214-e9df14d4d9d0?auto=format&fit=crop&w=1920&q=75&fm=webp",
     title: "Golden Valley Horizon",
     credit: "Unsplash",
     source: "Curated",

@@ -526,9 +526,13 @@ export function renderAppHtml(authenticated: boolean): string {
       </div>
 
       <div class="setting-block">
-        <h3>TV Home Screen &amp; Session</h3>
+        <h3>TV Home Screen &amp; Logs</h3>
         <div id="diagText" class="small">Status: —</div>
-        <button class="primary" style="height:40px;" onclick="sendCmd('reload_tv_home')">↻ Reload TV Home UI</button>
+        <div class="row">
+          <button class="primary" style="height:40px;" onclick="sendCmd('reload_tv_home')">↻ Reload TV UI</button>
+          <button style="height:40px;" onclick="copyLogs()">Copy Logs</button>
+        </div>
+        <pre id="logsBox" style="margin:0;background:#080d18;border:1px solid var(--border);border-radius:12px;padding:10px;font-size:11px;color:#cbd5e1;max-height:160px;overflow-y:auto;white-space:pre-wrap;font-family:ui-monospace,monospace;">(no logs yet)</pre>
         <button class="power-off" style="height:40px;" onclick="logout()">Sign Out</button>
       </div>
     </div>
@@ -545,6 +549,7 @@ const STATE = {
   inputs: [],
   volume: null,
   installedApps: [],
+  logs: [],
   config: { apps: [], inputLabels: {}, onnInputId: "" },
   ws: null,
   toastTimer: null,
@@ -709,8 +714,18 @@ function applyState(s) {
   if (Array.isArray(s.inputs)) STATE.inputs = s.inputs;
   if (s.volume) STATE.volume = s.volume;
   if (Array.isArray(s.installedApps)) STATE.installedApps = s.installedApps;
+  if (Array.isArray(s.logs)) STATE.logs = s.logs;
   if (s.config) STATE.config = s.config;
   renderAll();
+}
+
+function copyLogs() {
+  const text = (STATE.logs || []).join("\\n") || "(no logs)";
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => showToast("Logs copied"), () => showToast("Copy failed", true));
+  } else {
+    showToast("Select text in box to copy");
+  }
 }
 
 function renderAll() {
@@ -752,8 +767,13 @@ function renderAll() {
   const diag = document.getElementById("diagText");
   if (diag) {
     diag.textContent = STATE.onnConnected
-      ? "Onn connected · Accessibility: " + (hb?.a11yConnected ? "ON" : "OFF") + " · LG: " + (hb?.lgState || "—")
+      ? "Onn online · UI: " + (hb?.tvHomeVersion || "—") + " · A11y: " + (hb?.a11yConnected ? "ON" : "OFF") + " · LG: " + (hb?.lgState || "—")
       : "Onn disconnected from Cloudflare";
+  }
+  const logsBox = document.getElementById("logsBox");
+  if (logsBox) {
+    logsBox.textContent = STATE.logs && STATE.logs.length ? STATE.logs.join("\\n") : "(no logs yet)";
+    logsBox.scrollTop = logsBox.scrollHeight;
   }
 }
 
@@ -804,6 +824,7 @@ function renderApps() {
 function openSettings() {
   renderSettings();
   document.getElementById("settingsModal").classList.remove("hidden");
+  refreshAll(true);
   if (STATE.heartbeat?.lgIp && !document.getElementById("lgIpInput").value) {
     document.getElementById("lgIpInput").value = STATE.heartbeat.lgIp;
   }
