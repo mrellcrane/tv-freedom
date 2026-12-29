@@ -69,7 +69,9 @@ Onn 4K Plus App (local agent + cached layout)
 ### Cloud-Only Iteration Guide (For Remote / Mobile Antigravity Sessions)
 - **TV Home Screen UI:** Edit `cloud-remote/src/tv-home.ts` and update `TV_HOME_UPDATED` (the `TV_HOME_VERSION` hash updates automatically).
 - **iPhone Web Remote UI:** Edit `cloud-remote/src/ui.ts`.
-- **Live Status & Logs (Read-Only):** Check live Onn status, active `tvHomeVersion`, and recent logs via `curl -sS -H "X-Remote-Password: $TV_FREEDOM_REMOTE_PASSWORD" https://tv-freedom-remote.ellcrane.workers.dev/api/diag` (uses Antigravity's secure HTTP credential — never print or commit the password).
+- **Live Status, Logs & Screenshots (Read-Only):**
+  - Check live Onn status, active `tvHomeVersion`, and recent logs via `curl -sS -H "Authorization: Bearer $TV_FREEDOM_REMOTE_PASSWORD" https://tv-freedom-remote.ellcrane.workers.dev/api/diag`
+  - Grab an on-demand live TV screenshot JPEG (requires Onn APK v0.2.0+) via `curl -sS -H "Authorization: Bearer $TV_FREEDOM_REMOTE_PASSWORD" https://tv-freedom-remote.ellcrane.workers.dev/api/screenshot -o /tmp/tv.jpg` (uses Antigravity's secure HTTP credential — never print or commit the password).
 - **Verify & Ship:** Run `cd cloud-remote && npm run typecheck`, commit, and push to `main` (or merge PR to `main`). `.github/workflows/deploy-cloud-remote.yml` automatically deploys to Cloudflare Workers (~15s), and the Onn 4K Plus detects the new `TV_HOME_VERSION`, caches `/tv-home` locally for offline use, and hot-reloads the 65" TV automatically within ~25s — **no MacBook, no ADB, and no APK rebuild required**.
 - **Native Android changes (`test-app/`):** Rarely needed; only required for native Android/WebView bridge changes.
 

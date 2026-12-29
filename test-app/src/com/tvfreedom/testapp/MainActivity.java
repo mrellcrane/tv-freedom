@@ -180,7 +180,7 @@ public final class MainActivity extends Activity {
         s.setDomStorageEnabled(false);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
-        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setMediaPlaybackRequiresUserGesture(true);
 
         webView.setWebViewClient(new WebViewClient() {

@@ -54,6 +54,10 @@ const ALLOWED_COMMANDS = new Set([
   "wake_all",
   "sync_config",
   "reload_tv_home",
+  "type_text",
+  "text_backspace",
+  "text_clear",
+  "take_screenshot",
 ]);
 
 const ALLOWED_KEYS = new Set([
@@ -219,6 +223,29 @@ export class TvHub extends DurableObject<Env> {
         }
         return { ok: true, cmd, args: inputId ? { inputId } : {} };
       }
+      case "type_text": {
+        const cleanText = String(args.text || "").replace(/[\x00-\x1f\x7f]/g, "").slice(0, 256);
+        const submit = Boolean(args.submit);
+        if (!cleanText && !submit) {
+          return { ok: false, error: "Empty text" };
+        }
+        return { ok: true, cmd, args: { text: cleanText, submit } };
+      }
+      case "text_backspace": {
+        const rawCount = Number(args.count ?? 1);
+        const count = Number.isFinite(rawCount) ? Math.max(1, Math.min(64, Math.round(rawCount))) : 1;
+        return { ok: true, cmd, args: { count } };
+      }
+      case "text_clear": {
+        return { ok: true, cmd, args: {} };
+      }
+      case "take_screenshot": {
+        const rawW = Number(args.maxWidth ?? 1280);
+        const rawQ = Number(args.quality ?? 80);
+        const maxWidth = Number.isFinite(rawW) ? Math.max(320, Math.min(1920, Math.round(rawW))) : 1280;
+        const quality = Number.isFinite(rawQ) ? Math.max(40, Math.min(92, Math.round(rawQ))) : 80;
+        return { ok: true, cmd, args: { maxWidth, quality } };
+      }
       case "sync_config": {
         return { ok: true, cmd, args };
       }
@@ -361,6 +388,33 @@ export class TvHub extends DurableObject<Env> {
         inputs: s.inputs,
         volume: s.volume,
         logs: s.logs,
+      });
+    }
+
+    if (request.method === "GET" && path === "/api/screenshot") {
+      const maxWidth = Number(url.searchParams.get("w") || 1280);
+      const quality = Number(url.searchParams.get("q") || 80);
+      const res = await this.sendOnnCommand("take_screenshot", { maxWidth, quality }, 12000);
+      const data = res.data as Record<string, unknown> | undefined;
+      if (!res.ok || !data || typeof data.b64 !== "string") {
+        return Response.json(
+          { ok: false, error: String(res.error || "Screenshot capture failed (update Onn APK to v0.2.0+)") },
+          { status: 502 }
+        );
+      }
+      const bin = atob(data.b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) {
+        bytes[i] = bin.charCodeAt(i);
+      }
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          "Content-Type": "image/jpeg",
+          "Cache-Control": "no-store",
+          "X-Screenshot-Width": String(data.width || ""),
+          "X-Screenshot-Height": String(data.height || ""),
+        },
       });
     }
 

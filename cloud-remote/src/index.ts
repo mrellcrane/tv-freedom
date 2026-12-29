@@ -119,13 +119,20 @@ export default {
       return stub.fetch(request);
     }
 
-    // Read-only diagnostics & live logs (session cookie, optional Bearer DIAG_TOKEN, or X-Remote-Password)
-    if (request.method === "GET" && path === "/api/diag") {
+    // Read-only diagnostics, live logs & on-demand TV screenshots
+    // Auth: iPhone session cookie, Bearer (DIAG_TOKEN or REMOTE_PASSWORD), or X-Remote-Password
+    if (request.method === "GET" && (path === "/api/diag" || path === "/api/screenshot")) {
       let authed = await verifySession(request, env.SESSION_SECRET);
-      if (!authed && env.DIAG_TOKEN) {
+      if (!authed) {
         const auth = request.headers.get("Authorization") || "";
         if (auth.startsWith("Bearer ")) {
-          authed = await timingSafeEqualStr(auth.slice(7).trim(), env.DIAG_TOKEN);
+          const tok = auth.slice(7).trim();
+          if (tok && env.DIAG_TOKEN) {
+            authed = await timingSafeEqualStr(tok, env.DIAG_TOKEN);
+          }
+          if (!authed && tok && env.REMOTE_PASSWORD) {
+            authed = await timingSafeEqualStr(tok, env.REMOTE_PASSWORD);
+          }
         }
       }
       if (!authed && env.REMOTE_PASSWORD) {
@@ -142,9 +149,15 @@ export default {
       }
       const stub = env.TV_HUB.get(env.TV_HUB.idFromName("living-room"));
       const resp = await stub.fetch(request);
+      const ct = resp.headers.get("Content-Type") || "application/json";
+      const outHeaders = new Headers(securityHeaders(ct));
+      const w = resp.headers.get("X-Screenshot-Width");
+      const h = resp.headers.get("X-Screenshot-Height");
+      if (w) outHeaders.set("X-Screenshot-Width", w);
+      if (h) outHeaders.set("X-Screenshot-Height", h);
       return new Response(resp.body, {
         status: resp.status,
-        headers: securityHeaders("application/json"),
+        headers: outHeaders,
       });
     }
 

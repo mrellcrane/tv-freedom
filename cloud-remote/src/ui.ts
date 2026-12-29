@@ -318,6 +318,37 @@ export function renderAppHtml(authenticated: boolean): string {
       gap: 8px;
     }
     .media-row button { height: 42px; border-radius: 13px; font-size: 14px; background: #141c2f; }
+    .kbd-bar {
+      width: 100%;
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 6px;
+    }
+    .kbd-bar input {
+      flex: 1;
+      min-width: 0;
+      height: 40px;
+      padding: 0 12px;
+      border-radius: 12px;
+      font-size: 15px;
+    }
+    .kbd-btn {
+      height: 40px;
+      padding: 0 12px;
+      border-radius: 12px;
+      font-size: 14px;
+      flex: 0 0 auto;
+    }
+    .shot-preview {
+      width: 100%;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      display: none;
+    }
 
     /* Toast */
     .toast {
@@ -477,6 +508,14 @@ export function renderAppHtml(authenticated: boolean): string {
           <button onclick="navKey('NEXT')" aria-label="Next">⏭</button>
         </div>
       </div>
+
+      <!-- iPhone Keyboard Input -->
+      <form class="kbd-bar" onsubmit="sendTvText(event, true)">
+        <input id="tvTextInput" type="text" placeholder="Type on TV…" autocomplete="off" autocorrect="on" enterkeyhint="search" />
+        <button type="submit" class="primary kbd-btn" title="Send &amp; Search">Send</button>
+        <button type="button" class="kbd-btn" title="Backspace" onclick="sendTvBackspace()">⌫</button>
+        <button type="button" class="kbd-btn" title="Clear TV text box" onclick="sendTvClear()">✕</button>
+      </form>
     </div>
   </div>
 
@@ -526,11 +565,15 @@ export function renderAppHtml(authenticated: boolean): string {
       </div>
 
       <div class="setting-block">
-        <h3>TV Home Screen &amp; Logs</h3>
+        <h3>TV Home Screen, Screenshot &amp; Logs</h3>
         <div id="diagText" class="small">Status: —</div>
         <div class="row">
           <button class="primary" style="height:40px;" onclick="sendCmd('reload_tv_home')">↻ Reload TV UI</button>
-          <button style="height:40px;" onclick="copyLogs()">Copy Logs</button>
+          <button style="height:40px;" onclick="grabScreenshot()">📸 TV Screenshot</button>
+        </div>
+        <img id="shotPreview" class="shot-preview" alt="Live TV Screenshot" />
+        <div class="row">
+          <button style="height:36px;" onclick="copyLogs()">Copy Logs</button>
         </div>
         <pre id="logsBox" style="margin:0;background:#080d18;border:1px solid var(--border);border-radius:12px;padding:10px;font-size:11px;color:#cbd5e1;max-height:160px;overflow-y:auto;white-space:pre-wrap;font-family:ui-monospace,monospace;">(no logs yet)</pre>
         <button class="power-off" style="height:40px;" onclick="logout()">Sign Out</button>
@@ -725,6 +768,55 @@ function copyLogs() {
     navigator.clipboard.writeText(text).then(() => showToast("Logs copied"), () => showToast("Copy failed", true));
   } else {
     showToast("Select text in box to copy");
+  }
+}
+
+async function sendTvText(e, submit) {
+  if (e) e.preventDefault();
+  const inp = document.getElementById("tvTextInput");
+  const text = inp.value;
+  if (!text && !submit) return;
+  const r = await sendCmd("type_text", { text, submit: Boolean(submit) }, true);
+  if (r.ok) {
+    inp.value = "";
+    inp.blur();
+    showToast("Sent to TV");
+  } else {
+    showToast(r.error || "Type failed (focus a TV text box)", true);
+  }
+}
+
+async function sendTvBackspace() {
+  const r = await sendCmd("text_backspace", { count: 1 }, true);
+  if (!r.ok) showToast(r.error || "Backspace failed", true);
+}
+
+async function sendTvClear() {
+  document.getElementById("tvTextInput").value = "";
+  const r = await sendCmd("text_clear", {}, true);
+  showToast(r.ok ? "Cleared TV field" : (r.error || "Clear failed"), !r.ok);
+}
+
+async function grabScreenshot() {
+  showToast("Capturing TV screen…");
+  try {
+    const res = await fetch("/api/screenshot?t=" + Date.now(), { credentials: "same-origin" });
+    if (!res.ok) {
+      let msg = "Screenshot failed (" + res.status + ")";
+      try { const j = await res.json(); if (j.error) msg = j.error; } catch {}
+      showToast(msg, true);
+      return;
+    }
+    const blob = await res.blob();
+    const img = document.getElementById("shotPreview");
+    if (img.dataset.objUrl) URL.revokeObjectURL(img.dataset.objUrl);
+    const u = URL.createObjectURL(blob);
+    img.dataset.objUrl = u;
+    img.src = u;
+    img.style.display = "block";
+    showToast("Screenshot captured");
+  } catch (err) {
+    showToast(err.message || String(err), true);
   }
 }
 

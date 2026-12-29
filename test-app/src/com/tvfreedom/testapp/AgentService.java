@@ -18,6 +18,7 @@ import android.os.IBinder;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.util.Base64;
 import android.util.Log;
 import android.view.KeyEvent;
 import java.io.ByteArrayOutputStream;
@@ -560,6 +561,39 @@ public final class AgentService extends Service {
                 }
                 case "a11y_actions": {
                     sendReply(id, cmd, true, RemoteAccessibilityService.listSystemActions(), null);
+                    break;
+                }
+                case "type_text": {
+                    String text = args.optString("text", "");
+                    boolean submit = args.optBoolean("submit", false);
+                    String res = RemoteAccessibilityService.typeText(text, submit);
+                    sendReply(id, cmd, true, res, null);
+                    break;
+                }
+                case "text_backspace": {
+                    int count = args.optInt("count", 1);
+                    String res = RemoteAccessibilityService.deleteText(count);
+                    sendReply(id, cmd, true, res, null);
+                    break;
+                }
+                case "text_clear": {
+                    String res = RemoteAccessibilityService.clearText();
+                    sendReply(id, cmd, true, res, null);
+                    break;
+                }
+                case "take_screenshot": {
+                    int maxW = Math.max(320, Math.min(1920, args.optInt("maxWidth", 1280)));
+                    int q = Math.max(40, Math.min(92, args.optInt("quality", 80)));
+                    RemoteAccessibilityService.ScreenshotPayload shot =
+                            RemoteAccessibilityService.captureScreenshotJpeg(maxW, q);
+                    JSONObject d = new JSONObject();
+                    d.put("mime", "image/jpeg");
+                    d.put("width", shot.width);
+                    d.put("height", shot.height);
+                    d.put("bytes", shot.jpegBytes.length);
+                    d.put("b64", Base64.encodeToString(shot.jpegBytes, Base64.NO_WRAP));
+                    log("Captured screenshot (" + shot.width + "x" + shot.height + ", " + shot.jpegBytes.length + " bytes)");
+                    sendReply(id, cmd, true, d, null);
                     break;
                 }
                 case "lg_button": {
