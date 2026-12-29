@@ -17,7 +17,7 @@ import { LIVE_EARTH_VIEWS, MOOD_LANDSCAPES, MUSEUM_ARTWORKS } from "./backdrops"
 import { CURATED_WALLPAPERS } from "./wallpapers";
 
 /** Update this timestamp whenever deploying a new TV Home UI (version hash updates automatically). */
-export const TV_HOME_UPDATED = "Dec 28, 6:09 PM";
+export const TV_HOME_UPDATED = "Dec 28, 6:26 PM";
 
 function computeVersionHash(str: string): string {
   let h = 2166136261;
@@ -729,7 +729,7 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
       opacity: 0;
       pointer-events: none;
-      max-width: 52vw;
+      max-width: 58vw;
       transition: opacity 0.55s ease, transform 0.55s cubic-bezier(0.22, 1, 0.36, 1), top 0.5s ease;
     }
     .planes-pill.visible {
@@ -1754,16 +1754,21 @@ function renderPlanes() {
   }
 
   const flight = escText(p.displayFlight || p.callsign || "Aircraft");
+  const fromPlace = (p.originCity || p.origin || "").trim();
+  const toPlace = (p.destCity || p.dest || "").trim();
   const routeHtml =
-    p.origin && p.dest
-      ? ' <span class="plane-route">· ' + escText(p.origin) + " → " + escText(p.dest) + "</span>"
+    fromPlace && toPlace
+      ? ' <span class="plane-route">· ' + escText(fromPlace) + " → " + escText(toPlace) + "</span>"
       : "";
   mainEl.innerHTML = flight + routeHtml;
 
   const subParts = [];
   if (p.aircraft) subParts.push(p.aircraft);
   if (typeof p.altFt === "number" && p.altFt > 0) subParts.push(p.altFt.toLocaleString() + " ft");
-  if (typeof p.distMi === "number") subParts.push(p.distMi + " mi");
+  if (typeof p.distMi === "number") {
+    const distStr = p.distMi < 1 ? p.distMi.toFixed(1) : String(p.distMi);
+    subParts.push(distStr + " mi away");
+  }
   subEl.textContent = subParts.join(" · ");
 
   if (iconEl && typeof p.heading === "number") {
