@@ -17,6 +17,8 @@ export interface RemoteConfig {
   apps: AppShortcut[];
   inputLabels: Record<string, string>;
   onnInputId: string;
+  weatherCity: string;
+  weatherUnit: "F" | "C";
 }
 
 export interface Env {
@@ -105,6 +107,8 @@ export class TvHub extends DurableObject<Env> {
       apps: Array.isArray(stored?.apps) && stored.apps.length > 0 ? stored.apps : DEFAULT_APPS,
       inputLabels: stored?.inputLabels && typeof stored.inputLabels === "object" ? stored.inputLabels : {},
       onnInputId: typeof stored?.onnInputId === "string" ? stored.onnInputId : "",
+      weatherCity: typeof stored?.weatherCity === "string" ? stored.weatherCity : "",
+      weatherUnit: stored?.weatherUnit === "C" ? "C" : "F",
     };
   }
 
@@ -430,7 +434,12 @@ export class TvHub extends DurableObject<Env> {
       return Response.json(res);
     }
 
-    // 5. Read / update cloud config (app shortcuts + custom HDMI labels + Onn input override)
+    // 5. Read / update cloud config (app shortcuts + custom HDMI labels + weather prefs)
+    if (request.method === "GET" && path === "/weather-prefs") {
+      const cfg = await this.loadConfig();
+      return Response.json({ weatherCity: cfg.weatherCity, weatherUnit: cfg.weatherUnit });
+    }
+
     if (request.method === "GET" && path === "/api/config") {
       return Response.json({ ok: true, config: await this.loadConfig() });
     }
@@ -476,6 +485,14 @@ export class TvHub extends DurableObject<Env> {
       if (typeof body.onnInputId === "string") {
         const oid = body.onnInputId.trim();
         next.onnInputId = INPUT_ID_RE.test(oid) ? oid : "";
+      }
+
+      if (typeof body.weatherCity === "string") {
+        next.weatherCity = body.weatherCity.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64);
+      }
+
+      if (body.weatherUnit === "C" || body.weatherUnit === "F") {
+        next.weatherUnit = body.weatherUnit;
       }
 
       await this.ctx.storage.put("config", next);

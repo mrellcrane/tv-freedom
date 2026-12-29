@@ -3,6 +3,7 @@ import { Env, TvHub } from "./hub";
 import { renderTvHomeHtml, TV_HOME_VERSION } from "./tv-home";
 import { ICON_SVG, MANIFEST_JSON, renderAppHtml } from "./ui";
 import { getWallpaperFeed } from "./wallpapers";
+import { getMinimalWeather } from "./weather";
 
 export { TvHub };
 
@@ -34,12 +35,37 @@ export default {
       });
     }
 
-    // Public landscape wallpaper feed (Bing Daily + curated Chromecast/Unsplash photography; zero sensitive data)
+    // Public landscape wallpaper feed (Bing UHD + curated high-res photography; zero sensitive data)
     if (request.method === "GET" && path === "/wallpapers.json") {
       const feed = await getWallpaperFeed();
       return Response.json(feed, {
         headers: {
           "Cache-Control": "public, max-age=3600",
+          "X-Content-Type-Options": "nosniff",
+          "Access-Control-Allow-Origin": "https://tv-freedom.local",
+        },
+      });
+    }
+
+    // Minimal weather feed for TV Home Screen (auto-detects via Cloudflare geo or optional saved city)
+    if (request.method === "GET" && path === "/weather.json") {
+      let cityOverride = url.searchParams.get("city") || "";
+      let unitRaw = url.searchParams.get("unit") || "";
+      try {
+        const stub = env.TV_HUB.get(env.TV_HUB.idFromName("living-room"));
+        const cfgResp = await stub.fetch("https://internal/weather-prefs");
+        if (cfgResp.ok) {
+          const prefs = (await cfgResp.json()) as { weatherCity?: string; weatherUnit?: string };
+          if (!cityOverride && prefs.weatherCity) cityOverride = prefs.weatherCity;
+          if (!unitRaw && prefs.weatherUnit) unitRaw = prefs.weatherUnit;
+        }
+      } catch {
+        // Fall back to Cloudflare geo defaults
+      }
+      const weather = await getMinimalWeather(request, cityOverride, unitRaw || "F");
+      return Response.json(weather, {
+        headers: {
+          "Cache-Control": "no-store",
           "X-Content-Type-Options": "nosniff",
           "Access-Control-Allow-Origin": "https://tv-freedom.local",
         },

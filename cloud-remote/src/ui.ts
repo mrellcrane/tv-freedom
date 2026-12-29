@@ -553,6 +553,19 @@ export function renderAppHtml(authenticated: boolean): string {
       </div>
 
       <div class="setting-block">
+        <h3>TV Weather</h3>
+        <div class="small">Leave city blank to auto-detect your location.</div>
+        <div class="row">
+          <input id="weatherCityInput" type="text" placeholder="Auto-detect (or e.g. Seattle)" />
+          <select id="weatherUnitSelect" style="flex:0 0 82px;">
+            <option value="F">°F</option>
+            <option value="C">°C</option>
+          </select>
+        </div>
+        <button class="primary" style="height:40px;" onclick="saveWeatherConfig()">Save Weather</button>
+      </div>
+
+      <div class="setting-block">
         <h3>LG TV Connection</h3>
         <div class="row">
           <input id="lgIpInput" type="text" placeholder="LG TV IP (e.g. 10.0.0.88)" />
@@ -981,6 +994,11 @@ function renderSettings() {
       inList.appendChild(wrap);
     });
   }
+
+  const wc = document.getElementById("weatherCityInput");
+  const wu = document.getElementById("weatherUnitSelect");
+  if (wc && document.activeElement !== wc) wc.value = STATE.config?.weatherCity || "";
+  if (wu) wu.value = STATE.config?.weatherUnit === "C" ? "C" : "F";
 }
 
 function escapeHtml(s) {
@@ -1043,6 +1061,12 @@ async function saveInputLabels() {
     if (val) labels[el.dataset.inputId] = val;
   });
   await saveConfig({ inputLabels: labels });
+}
+
+async function saveWeatherConfig() {
+  const weatherCity = (document.getElementById("weatherCityInput")?.value || "").trim();
+  const weatherUnit = document.getElementById("weatherUnitSelect")?.value === "C" ? "C" : "F";
+  await saveConfig({ weatherCity, weatherUnit });
 }
 
 async function saveLgConfig() {
