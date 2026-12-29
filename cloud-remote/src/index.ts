@@ -119,7 +119,36 @@ export default {
       return stub.fetch(request);
     }
 
-    // All /api/* endpoints require valid iPhone session cookie
+    // Read-only diagnostics & live logs (session cookie, optional Bearer DIAG_TOKEN, or X-Remote-Password)
+    if (request.method === "GET" && path === "/api/diag") {
+      let authed = await verifySession(request, env.SESSION_SECRET);
+      if (!authed && env.DIAG_TOKEN) {
+        const auth = request.headers.get("Authorization") || "";
+        if (auth.startsWith("Bearer ")) {
+          authed = await timingSafeEqualStr(auth.slice(7).trim(), env.DIAG_TOKEN);
+        }
+      }
+      if (!authed && env.REMOTE_PASSWORD) {
+        const pw = request.headers.get("X-Remote-Password") || "";
+        if (pw) {
+          authed = await timingSafeEqualStr(pw, env.REMOTE_PASSWORD);
+        }
+      }
+      if (!authed) {
+        return Response.json(
+          { ok: false, error: "Unauthorized" },
+          { status: 401, headers: securityHeaders("application/json") }
+        );
+      }
+      const stub = env.TV_HUB.get(env.TV_HUB.idFromName("living-room"));
+      const resp = await stub.fetch(request);
+      return new Response(resp.body, {
+        status: resp.status,
+        headers: securityHeaders("application/json"),
+      });
+    }
+
+    // All other /api/* endpoints require valid iPhone session cookie
     if (path.startsWith("/api/")) {
       const authed = await verifySession(request, env.SESSION_SECRET);
       if (!authed) {

@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { TV_HOME_VERSION } from "./tv-home";
+import { TV_HOME_UPDATED, TV_HOME_VERSION } from "./tv-home";
 
 export interface AppShortcut {
   id: string;
@@ -24,6 +24,7 @@ export interface Env {
   REMOTE_PASSWORD: string;
   DEVICE_TOKEN: string;
   SESSION_SECRET: string;
+  DIAG_TOKEN?: string;
 }
 
 const DEFAULT_APPS: AppShortcut[] = [
@@ -343,9 +344,24 @@ export class TvHub extends DurableObject<Env> {
       return new Response(null, { status: 101, webSocket: client });
     }
 
-    // 3. State snapshot
+    // 3. State snapshot & read-only diagnostics
     if (request.method === "GET" && path === "/api/state") {
       return Response.json(await this.buildState());
+    }
+
+    if (request.method === "GET" && path === "/api/diag") {
+      const s = await this.buildState();
+      return Response.json({
+        ok: true,
+        tvHomeVersionDeployed: TV_HOME_VERSION,
+        tvHomeUpdated: TV_HOME_UPDATED,
+        onnConnected: s.onnConnected,
+        heartbeat: s.heartbeat,
+        heartbeatAgeSec: s.heartbeatAgeSec,
+        inputs: s.inputs,
+        volume: s.volume,
+        logs: s.logs,
+      });
     }
 
     // 4. Send allowlisted command to Onn
