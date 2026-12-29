@@ -1,5 +1,6 @@
 import { clearSessionCookie, createSessionCookie, timingSafeEqualStr, verifySession } from "./auth";
 import { Env, TvHub } from "./hub";
+import { getOverheadPlanes } from "./planes";
 import { renderTvHomeHtml, TV_HOME_VERSION } from "./tv-home";
 import { ICON_SVG, MANIFEST_JSON, renderAppHtml } from "./ui";
 import { getWallpaperFeed } from "./wallpapers";
@@ -72,21 +73,46 @@ export default {
       });
     }
 
-    // TV display preferences (backdropMode synced from iPhone remote; zero sensitive data)
-    if (request.method === "GET" && path === "/tv-prefs.json") {
-      let backdropMode = "landscapes";
+    // Live "Planes Overhead" ADS-B radar feed (auto-detects via Cloudflare geo or saved weather city)
+    if (request.method === "GET" && path === "/planes.json") {
+      let cityOverride = url.searchParams.get("city") || "";
       try {
         const stub = env.TV_HUB.get(env.TV_HUB.idFromName("living-room"));
         const cfgResp = await stub.fetch("https://internal/weather-prefs");
         if (cfgResp.ok) {
-          const prefs = (await cfgResp.json()) as { backdropMode?: string };
-          if (prefs.backdropMode) backdropMode = prefs.backdropMode;
+          const prefs = (await cfgResp.json()) as { weatherCity?: string };
+          if (!cityOverride && prefs.weatherCity) cityOverride = prefs.weatherCity;
         }
       } catch {
-        // default to landscapes
+        // Fall back to Cloudflare geo defaults
+      }
+      const planes = await getOverheadPlanes(request, cityOverride);
+      return Response.json(planes, {
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+          "Access-Control-Allow-Origin": "https://tv-freedom.local",
+        },
+      });
+    }
+
+    // TV display preferences (backdropMode + showPlanes synced from iPhone remote; zero sensitive data)
+    if (request.method === "GET" && path === "/tv-prefs.json") {
+      let backdropMode = "landscapes";
+      let showPlanes = true;
+      try {
+        const stub = env.TV_HUB.get(env.TV_HUB.idFromName("living-room"));
+        const cfgResp = await stub.fetch("https://internal/weather-prefs");
+        if (cfgResp.ok) {
+          const prefs = (await cfgResp.json()) as { backdropMode?: string; showPlanes?: boolean };
+          if (prefs.backdropMode) backdropMode = prefs.backdropMode;
+          if (typeof prefs.showPlanes === "boolean") showPlanes = prefs.showPlanes;
+        }
+      } catch {
+        // use defaults
       }
       return Response.json(
-        { ok: true, backdropMode },
+        { ok: true, backdropMode, showPlanes },
         {
           headers: {
             "Cache-Control": "no-store",

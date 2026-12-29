@@ -17,7 +17,7 @@ import { LIVE_EARTH_VIEWS, MOOD_LANDSCAPES, MUSEUM_ARTWORKS } from "./backdrops"
 import { CURATED_WALLPAPERS } from "./wallpapers";
 
 /** Update this timestamp whenever deploying a new TV Home UI (version hash updates automatically). */
-export const TV_HOME_UPDATED = "Dec 28, 6:04 PM";
+export const TV_HOME_UPDATED = "Dec 28, 6:09 PM";
 
 function computeVersionHash(str: string): string {
   let h = 2166136261;
@@ -710,6 +710,86 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       display: none;
     }
 
+    /* Live "Planes Overhead" floating top-center glass pill (visible in Home & Ambient) */
+    .planes-pill {
+      position: fixed;
+      top: 20px;
+      left: 50%;
+      transform: translate3d(-50%, -8px, 0);
+      z-index: 4;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 14px 7px 12px;
+      border-radius: 999px;
+      background: rgba(8, 13, 24, 0.56);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+      opacity: 0;
+      pointer-events: none;
+      max-width: 52vw;
+      transition: opacity 0.55s ease, transform 0.55s cubic-bezier(0.22, 1, 0.36, 1), top 0.5s ease;
+    }
+    .planes-pill.visible {
+      opacity: 1;
+      transform: translate3d(-50%, 0, 0);
+    }
+    body.ambient .planes-pill.visible {
+      opacity: 0.84;
+    }
+    body.mode-museum .planes-pill {
+      top: 32px;
+    }
+    body.mode-museum.ambient .planes-pill {
+      top: 44px;
+    }
+    .plane-icon-wrap {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: rgba(56, 189, 248, 0.16);
+      border: 1px solid rgba(56, 189, 248, 0.36);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #7dd3fc;
+      flex: 0 0 auto;
+    }
+    .plane-icon-svg {
+      width: 13px;
+      height: 13px;
+      transition: transform 0.6s ease;
+    }
+    .plane-text {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+    }
+    .plane-main {
+      font-size: 12px;
+      font-weight: 700;
+      color: rgba(248, 250, 252, 0.96);
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .plane-route {
+      color: #7dd3fc;
+      font-weight: 700;
+    }
+    .plane-sub {
+      font-size: 10.5px;
+      font-weight: 500;
+      color: rgba(203, 213, 225, 0.80);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
     /* Overlay Modal (Mode Picker / All Apps / Status) */
     .modal-bg {
       position: fixed;
@@ -969,6 +1049,17 @@ const RAW_TV_HOME_HTML = `<!doctype html>
     </div>
   </div>
 
+  <!-- Live Planes Overhead Floating Pill -->
+  <div id="planesPill" class="planes-pill">
+    <div class="plane-icon-wrap">
+      <svg id="planeIconSvg" class="plane-icon-svg" viewBox="0 0 24 24" fill="currentColor"><path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg>
+    </div>
+    <div class="plane-text">
+      <div id="planeMain" class="plane-main"></div>
+      <div id="planeSub" class="plane-sub"></div>
+    </div>
+  </div>
+
   <!-- Mode Picker / All Apps / Status Modal -->
   <div id="modalBg" class="modal-bg">
     <div class="modal-card">
@@ -985,6 +1076,7 @@ const bridge = window.TvFreedom || null;
 const WALLPAPER_FEED_URL = "__WALLPAPER_FEED_URL__";
 const WEATHER_URL = "__WEATHER_URL__";
 const TV_PREFS_URL = "__TV_PREFS_URL__";
+const PLANES_URL = "__PLANES_URL__";
 
 const FALLBACK_WALLPAPERS = __EMBEDDED_CURATED_JSON__;
 const MUSEUM_ARTWORKS = __EMBEDDED_MUSEUM_JSON__;
@@ -1639,6 +1731,89 @@ async function refreshWallpaperFeed() {
   }
 }
 
+let showPlanes = true;
+let lastCloudShowPlanes = null;
+let lastPlanesData = null;
+let planesTimer = null;
+
+function escText(s) {
+  return String(s || "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+}
+
+function renderPlanes() {
+  const pill = document.getElementById("planesPill");
+  const mainEl = document.getElementById("planeMain");
+  const subEl = document.getElementById("planeSub");
+  const iconEl = document.getElementById("planeIconSvg");
+  if (!pill || !mainEl || !subEl) return;
+
+  const p = showPlanes && lastPlanesData && lastPlanesData.ok ? lastPlanesData.closest : null;
+  if (!p) {
+    pill.classList.remove("visible");
+    return;
+  }
+
+  const flight = escText(p.displayFlight || p.callsign || "Aircraft");
+  const routeHtml =
+    p.origin && p.dest
+      ? ' <span class="plane-route">· ' + escText(p.origin) + " → " + escText(p.dest) + "</span>"
+      : "";
+  mainEl.innerHTML = flight + routeHtml;
+
+  const subParts = [];
+  if (p.aircraft) subParts.push(p.aircraft);
+  if (typeof p.altFt === "number" && p.altFt > 0) subParts.push(p.altFt.toLocaleString() + " ft");
+  if (typeof p.distMi === "number") subParts.push(p.distMi + " mi");
+  subEl.textContent = subParts.join(" · ");
+
+  if (iconEl && typeof p.heading === "number") {
+    iconEl.style.transform = "rotate(" + p.heading + "deg)";
+  }
+  pill.classList.add("visible");
+}
+
+async function refreshPlanes() {
+  if (!showPlanes || document.hidden || !PLANES_URL || PLANES_URL.indexOf("https://") !== 0) return;
+  try {
+    const resp = await fetch(PLANES_URL, { cache: "no-store" });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (data && typeof data.ok === "boolean") {
+      lastPlanesData = data;
+      renderPlanes();
+    }
+  } catch {
+    // Offline or temporarily unreachable — quietly hide or keep last reading
+  }
+}
+
+function restartPlanesTimer() {
+  if (planesTimer) clearInterval(planesTimer);
+  if (document.hidden || !showPlanes) {
+    planesTimer = null;
+    return;
+  }
+  planesTimer = setInterval(() => {
+    if (!document.hidden && showPlanes) refreshPlanes();
+  }, 25000);
+}
+
+function applyShowPlanes(nextOn, announce) {
+  const on = Boolean(nextOn);
+  const changed = showPlanes !== on;
+  showPlanes = on;
+  if (!showPlanes) {
+    renderPlanes();
+    restartPlanesTimer();
+  } else {
+    restartPlanesTimer();
+    refreshPlanes();
+  }
+  if (changed && announce) {
+    showToast(showPlanes ? "✈ Planes Overhead ON" : "✈ Planes Overhead OFF");
+  }
+}
+
 async function refreshCloudPrefs(fromSync) {
   if (!TV_PREFS_URL || TV_PREFS_URL.indexOf("https://") !== 0) return;
   try {
@@ -1646,13 +1821,20 @@ async function refreshCloudPrefs(fromSync) {
     if (!resp.ok) return;
     const data = await resp.json();
     const m = data && typeof data.backdropMode === "string" ? data.backdropMode : "";
-    if (!m) return;
-    // Apply on initial boot, or whenever the iPhone user changed the cloud setting
-    if (!lastCloudBackdropMode || m !== lastCloudBackdropMode) {
+    if (m && (!lastCloudBackdropMode || m !== lastCloudBackdropMode)) {
       const wasInitial = !lastCloudBackdropMode;
       lastCloudBackdropMode = m;
       if (m !== backdropMode) {
         applyBackdropMode(m, !wasInitial && Boolean(fromSync));
+      }
+    }
+    if (data && typeof data.showPlanes === "boolean") {
+      if (lastCloudShowPlanes === null || data.showPlanes !== lastCloudShowPlanes) {
+        const wasInitial = lastCloudShowPlanes === null;
+        lastCloudShowPlanes = data.showPlanes;
+        if (data.showPlanes !== showPlanes) {
+          applyShowPlanes(data.showPlanes, !wasInitial && Boolean(fromSync));
+        }
       }
     }
   } catch {
@@ -1733,6 +1915,10 @@ document.addEventListener("visibilitychange", () => {
       clearInterval(shuffleTimer);
       shuffleTimer = null;
     }
+    if (planesTimer) {
+      clearInterval(planesTimer);
+      planesTimer = null;
+    }
     syncWeatherCanvas();
   } else {
     const awayMs = hiddenAt ? Date.now() - hiddenAt : 0;
@@ -1744,6 +1930,8 @@ document.addEventListener("visibilitychange", () => {
       preloadNextInBackground();
     }
     restartShuffleTimer();
+    restartPlanesTimer();
+    if (showPlanes) refreshPlanes();
     resetAmbientTimer();
     syncWeatherCanvas();
   }
@@ -2002,9 +2190,14 @@ function openModeModal() {
 
   const actions = document.getElementById("modalActions");
   actions.innerHTML = "";
+  const planesBtn = makeModalBtn("✈ Planes Overhead: " + (showPlanes ? "ON" : "OFF"), () => {
+    closeModal();
+    applyShowPlanes(!showPlanes, true);
+  });
   const closeBtn = makeModalBtn("Close", closeModal);
+  actions.appendChild(planesBtn);
   actions.appendChild(closeBtn);
-  modalItems.push(closeBtn);
+  modalItems.push(planesBtn, closeBtn);
 
   modalOpen = true;
   modalIdx = activeIdx;
@@ -2251,9 +2444,11 @@ pullState();
 document.body.classList.add("mode-landscapes");
 advanceWallpaper(false);
 restartShuffleTimer();
+restartPlanesTimer();
 resetAmbientTimer();
 refreshWallpaperFeed();
 refreshWeather();
+refreshPlanes();
 refreshCloudPrefs(false);
 lastWeatherFetchAt = Date.now();
 lastPrefsFetchAt = Date.now();
@@ -2277,12 +2472,14 @@ export function renderTvHomeHtml(workerOrigin: string): string {
   const feedUrl = safeOrigin ? `${safeOrigin}/wallpapers.json` : "";
   const weatherUrl = safeOrigin ? `${safeOrigin}/weather.json` : "";
   const prefsUrl = safeOrigin ? `${safeOrigin}/tv-prefs.json` : "";
+  const planesUrl = safeOrigin ? `${safeOrigin}/planes.json` : "";
   return RAW_TV_HOME_HTML
     .replace(/__TV_HOME_VER__/g, () => TV_HOME_VERSION)
     .replace(/__TV_HOME_UPDATED__/g, () => TV_HOME_UPDATED)
     .replace(/__WALLPAPER_FEED_URL__/g, () => feedUrl)
     .replace(/__WEATHER_URL__/g, () => weatherUrl)
     .replace(/__TV_PREFS_URL__/g, () => prefsUrl)
+    .replace(/__PLANES_URL__/g, () => planesUrl)
     .replace(/__EMBEDDED_CURATED_JSON__/g, () => EMBEDDED_CURATED_JSON)
     .replace(/__EMBEDDED_MUSEUM_JSON__/g, () => EMBEDDED_MUSEUM_JSON)
     .replace(/__EMBEDDED_EARTH_JSON__/g, () => EMBEDDED_EARTH_JSON)

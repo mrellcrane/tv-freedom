@@ -21,6 +21,7 @@ export interface RemoteConfig {
   weatherCity: string;
   weatherUnit: "F" | "C";
   backdropMode: BackdropMode;
+  showPlanes: boolean;
 }
 
 export interface Env {
@@ -115,6 +116,7 @@ export class TvHub extends DurableObject<Env> {
       weatherCity: typeof stored?.weatherCity === "string" ? stored.weatherCity : "",
       weatherUnit: stored?.weatherUnit === "C" ? "C" : "F",
       backdropMode,
+      showPlanes: typeof stored?.showPlanes === "boolean" ? stored.showPlanes : true,
     };
   }
 
@@ -440,13 +442,14 @@ export class TvHub extends DurableObject<Env> {
       return Response.json(res);
     }
 
-    // 5. Read / update cloud config (app shortcuts + custom HDMI labels + weather & backdrop prefs)
+    // 5. Read / update cloud config (app shortcuts + custom HDMI labels + weather & display prefs)
     if (request.method === "GET" && path === "/weather-prefs") {
       const cfg = await this.loadConfig();
       return Response.json({
         weatherCity: cfg.weatherCity,
         weatherUnit: cfg.weatherUnit,
         backdropMode: cfg.backdropMode,
+        showPlanes: cfg.showPlanes,
       });
     }
 
@@ -512,6 +515,10 @@ export class TvHub extends DurableObject<Env> {
         body.backdropMode === "living"
       ) {
         next.backdropMode = body.backdropMode;
+      }
+
+      if (typeof body.showPlanes === "boolean") {
+        next.showPlanes = body.showPlanes;
       }
 
       await this.ctx.storage.put("config", next);

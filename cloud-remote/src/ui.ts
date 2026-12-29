@@ -535,6 +535,7 @@ export function renderAppHtml(authenticated: boolean): string {
           <button class="mode-opt" data-mode="earth" style="height:44px;font-size:13px;" onclick="setBackdropMode('earth')">🌍 Live Earth</button>
           <button class="mode-opt" data-mode="living" style="height:44px;font-size:13px;" onclick="setBackdropMode('living')">🌦 Living Sky</button>
         </div>
+        <button id="planesToggleBtn" style="height:40px;font-size:13px;margin-top:2px;" onclick="toggleShowPlanes()">✈ Planes Overhead: ON</button>
       </div>
 
       <div class="setting-block">
@@ -1015,6 +1016,13 @@ function renderSettings() {
     const active = btn.dataset.mode === curMode;
     btn.classList.toggle("primary", active);
   });
+
+  const pBtn = document.getElementById("planesToggleBtn");
+  if (pBtn) {
+    const on = STATE.config?.showPlanes !== false;
+    pBtn.textContent = "✈ Planes Overhead: " + (on ? "ON" : "OFF");
+    pBtn.classList.toggle("primary", on);
+  }
 }
 
 function escapeHtml(s) {
@@ -1087,6 +1095,11 @@ async function saveWeatherConfig() {
 
 async function setBackdropMode(backdropMode) {
   await saveConfig({ backdropMode });
+}
+
+async function toggleShowPlanes() {
+  const next = STATE.config?.showPlanes === false;
+  await saveConfig({ showPlanes: next });
 }
 
 async function saveLgConfig() {
