@@ -16,7 +16,7 @@ import { LIVE_EARTH_VIEWS, MOOD_LANDSCAPES, MUSEUM_ARTWORKS } from "./backdrops"
 import { CURATED_WALLPAPERS } from "./wallpapers";
 
 /** Update this timestamp whenever deploying a new TV Home UI (version hash updates automatically). */
-export const TV_HOME_UPDATED = "Dec 28, 7:15 PM";
+export const TV_HOME_UPDATED = "Dec 29, 6:30 AM";
 
 function computeVersionHash(str: string): string {
   let h = 2166136261;
@@ -354,12 +354,16 @@ const RAW_TV_HOME_HTML = `<!doctype html>
     .photo-stamp-date:empty {
       display: none;
     }
-    .split-ver-tag {
-      font-size: 9.5px;
+    /* Version tag lives at the bottom-left of the Left Dock (off the photo) */
+    .dock-ver {
+      font-size: 9px;
+      line-height: 11px;
       font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
-      color: rgba(203, 213, 225, 0.72);
+      color: rgba(148, 163, 184, 0.62);
       white-space: nowrap;
-      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.95);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      padding: 0 2px;
     }
 
     /* ==================== FLOATING FLIGHT RADAR (Full-Bleed & Ambient Modes) ==================== */
@@ -1347,7 +1351,6 @@ const RAW_TV_HOME_HTML = `<!doctype html>
         </div>
         <div id="photoStampDate" class="photo-stamp-date"></div>
       </div>
-      <div class="split-ver-tag">__TV_HOME_VER__ · __TV_HOME_UPDATED__</div>
     </div>
   </main>
 
@@ -1471,6 +1474,7 @@ const RAW_TV_HOME_HTML = `<!doctype html>
         <div class="util-btn" data-action="settings">Settings</div>
         <div class="util-btn" data-action="status">Status</div>
       </div>
+      <div class="dock-ver">__TV_HOME_VER__ · __TV_HOME_UPDATED__</div>
     </div>
   </aside>
 
