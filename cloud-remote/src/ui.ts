@@ -528,6 +528,16 @@ export function renderAppHtml(authenticated: boolean): string {
       </div>
 
       <div class="setting-block">
+        <h3>TV Display Mode</h3>
+        <div id="modeGrid" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <button class="mode-opt" data-mode="landscapes" style="height:44px;font-size:13px;" onclick="setBackdropMode('landscapes')">🏔 Landscapes</button>
+          <button class="mode-opt" data-mode="museum" style="height:44px;font-size:13px;" onclick="setBackdropMode('museum')">🖼 Museum Art</button>
+          <button class="mode-opt" data-mode="earth" style="height:44px;font-size:13px;" onclick="setBackdropMode('earth')">🌍 Live Earth</button>
+          <button class="mode-opt" data-mode="living" style="height:44px;font-size:13px;" onclick="setBackdropMode('living')">🌦 Living Sky</button>
+        </div>
+      </div>
+
+      <div class="setting-block">
         <h3>App Shortcuts</h3>
         <div id="settingsAppsList"></div>
         <div class="row" style="margin-top:4px;">
@@ -999,6 +1009,12 @@ function renderSettings() {
   const wu = document.getElementById("weatherUnitSelect");
   if (wc && document.activeElement !== wc) wc.value = STATE.config?.weatherCity || "";
   if (wu) wu.value = STATE.config?.weatherUnit === "C" ? "C" : "F";
+
+  const curMode = STATE.config?.backdropMode || "landscapes";
+  document.querySelectorAll("#modeGrid .mode-opt").forEach((btn) => {
+    const active = btn.dataset.mode === curMode;
+    btn.classList.toggle("primary", active);
+  });
 }
 
 function escapeHtml(s) {
@@ -1067,6 +1083,10 @@ async function saveWeatherConfig() {
   const weatherCity = (document.getElementById("weatherCityInput")?.value || "").trim();
   const weatherUnit = document.getElementById("weatherUnitSelect")?.value === "C" ? "C" : "F";
   await saveConfig({ weatherCity, weatherUnit });
+}
+
+async function setBackdropMode(backdropMode) {
+  await saveConfig({ backdropMode });
 }
 
 async function saveLgConfig() {

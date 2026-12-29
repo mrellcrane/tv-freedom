@@ -72,6 +72,31 @@ export default {
       });
     }
 
+    // TV display preferences (backdropMode synced from iPhone remote; zero sensitive data)
+    if (request.method === "GET" && path === "/tv-prefs.json") {
+      let backdropMode = "landscapes";
+      try {
+        const stub = env.TV_HUB.get(env.TV_HUB.idFromName("living-room"));
+        const cfgResp = await stub.fetch("https://internal/weather-prefs");
+        if (cfgResp.ok) {
+          const prefs = (await cfgResp.json()) as { backdropMode?: string };
+          if (prefs.backdropMode) backdropMode = prefs.backdropMode;
+        }
+      } catch {
+        // default to landscapes
+      }
+      return Response.json(
+        { ok: true, backdropMode },
+        {
+          headers: {
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Access-Control-Allow-Origin": "https://tv-freedom.local",
+          },
+        }
+      );
+    }
+
     // Main iPhone PWA shell
     if (request.method === "GET" && path === "/") {
       const authed = await verifySession(request, env.SESSION_SECRET);

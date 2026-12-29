@@ -1,23 +1,23 @@
 /**
  * Cloud-served, offline-cached 10-foot TV Home Screen for the Onn 4K Plus.
  *
- * Features:
- *  - High-resolution 2560x1440 Bing UHD + curated scenic landscape photography
- *  - Bulletproof off-DOM preloaded crossfade engine (zero black flash, zero blank glitches)
- *  - Clean geographic photo location only (no "Bing Daily" prefix or photographer clutter)
- *  - Auto-entering Ambient Photo Frame mode (60s idle or Back/Up/button)
- *  - Minimal edge-cached local weather next to the clock & in Ambient mode
- *  - Dynamic brand-colored focus glow (Jellyfin purple, YouTube red, Spotify green, etc.)
+ * 4 Selectable Display Modes (switchable from TV Home Screen OR iPhone Remote):
+ *  1. Landscapes  — 2560x1440 Bing UHD + curated scenic photography (location-only caption)
+ *  2. Museum Art  — 18 verified Art Institute of Chicago masterpieces in a gallery mat frame
+ *  3. Live Earth  — Real-time NOAA GOES-18 & GOES-19 satellite views of Planet Earth from orbit
+ *  4. Living Sky  — Real-weather & time-of-day reactive photography + subtle animated atmosphere
  *
- * Edit this file from any cloud Antigravity session and push to `main`:
- * GitHub Actions deploys to Cloudflare Workers, and the Onn automatically
- * downloads, caches locally for offline use, and hot-reloads the new TV UI.
+ * Plus:
+ *  - Bulletproof off-DOM preloaded monotonic z-index crossfades (zero black flash)
+ *  - Auto-entering Ambient Photo Frame mode (60s idle, Back, Up from top row, or Frame button)
+ *  - Minimal edge-cached local weather + Dynamic brand-colored focus glow
  */
 
+import { LIVE_EARTH_VIEWS, MOOD_LANDSCAPES, MUSEUM_ARTWORKS } from "./backdrops";
 import { CURATED_WALLPAPERS } from "./wallpapers";
 
 /** Update this timestamp whenever deploying a new TV Home UI (version hash updates automatically). */
-export const TV_HOME_UPDATED = "Dec 28, 5:54 PM";
+export const TV_HOME_UPDATED = "Dec 28, 6:04 PM";
 
 function computeVersionHash(str: string): string {
   let h = 2166136261;
@@ -28,7 +28,14 @@ function computeVersionHash(str: string): string {
   return "v-" + (h >>> 0).toString(16).padStart(8, "0");
 }
 
-const EMBEDDED_CURATED_JSON = JSON.stringify(CURATED_WALLPAPERS).replace(/</g, "\\u003c");
+function safeJsonEmbed(obj: unknown): string {
+  return JSON.stringify(obj).replace(/</g, "\\u003c");
+}
+
+const EMBEDDED_CURATED_JSON = safeJsonEmbed(CURATED_WALLPAPERS);
+const EMBEDDED_MUSEUM_JSON = safeJsonEmbed(MUSEUM_ARTWORKS);
+const EMBEDDED_EARTH_JSON = safeJsonEmbed(LIVE_EARTH_VIEWS);
+const EMBEDDED_MOOD_JSON = safeJsonEmbed(MOOD_LANDSCAPES);
 
 const RAW_TV_HOME_HTML = `<!doctype html>
 <html lang="en">
@@ -56,6 +63,41 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Roboto", "Segoe UI", system-ui, sans-serif;
       background: linear-gradient(135deg, #060a13 0%, #0f172a 52%, #111c33 100%);
+      transition: background 0.6s ease;
+    }
+
+    /* Museum Gallery wall backdrop */
+    body.mode-museum {
+      background: radial-gradient(ellipse at 50% 24%, #2b2620 0%, #171410 62%, #0b0a08 100%);
+    }
+
+    /* Live Earth pure OLED deep space backdrop */
+    body.mode-earth {
+      background: #000000;
+    }
+
+    /* Subtle starfield visible only in Live Earth mode */
+    .space-stars {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.8s ease;
+      background-image:
+        radial-gradient(1px 1px at 8% 14%, rgba(255,255,255,0.65), transparent),
+        radial-gradient(1.2px 1.2px at 22% 38%, rgba(255,255,255,0.45), transparent),
+        radial-gradient(1px 1px at 14% 72%, rgba(255,255,255,0.55), transparent),
+        radial-gradient(1.5px 1.5px at 84% 18%, rgba(210,235,255,0.7), transparent),
+        radial-gradient(1px 1px at 91% 46%, rgba(255,255,255,0.5), transparent),
+        radial-gradient(1.2px 1.2px at 78% 76%, rgba(255,255,255,0.45), transparent),
+        radial-gradient(1px 1px at 34% 12%, rgba(255,255,255,0.4), transparent),
+        radial-gradient(1px 1px at 66% 10%, rgba(255,255,255,0.5), transparent),
+        radial-gradient(1.3px 1.3px at 95% 82%, rgba(200,225,255,0.55), transparent),
+        radial-gradient(1px 1px at 5% 48%, rgba(255,255,255,0.4), transparent);
+    }
+    body.mode-earth .space-stars {
+      opacity: 1;
     }
 
     /* Full-bleed monotonically layered wallpaper stage (zero black flash) */
@@ -64,27 +106,81 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       inset: 0;
       z-index: 0;
       overflow: hidden;
-      background: linear-gradient(135deg, #060a13 0%, #0f172a 52%, #111c33 100%);
+      background: transparent;
+      transition: inset 0.65s cubic-bezier(0.22, 1, 0.36, 1), border-width 0.65s ease, box-shadow 0.65s ease, border-radius 0.65s ease;
     }
+
+    /* Samsung Frame TV / Gallery Mat styling for Museum Art mode */
+    body.mode-museum .bg-stage {
+      inset: 14px 20px;
+      border: 9px solid #ece6da;
+      border-radius: 3px;
+      box-shadow:
+        0 14px 48px rgba(0, 0, 0, 0.78),
+        0 0 0 1.5px rgba(20, 17, 13, 0.85),
+        inset 0 0 22px rgba(0, 0, 0, 0.45);
+    }
+    body.mode-museum.ambient .bg-stage {
+      inset: 22px 34px;
+      border-width: 14px;
+    }
+    /* Subtle inner gallery shadow over artwork */
+    .museum-bezel {
+      position: absolute;
+      inset: 0;
+      z-index: 999999;
+      pointer-events: none;
+      opacity: 0;
+      box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.42), inset 0 2px 6px rgba(0, 0, 0, 0.35);
+      transition: opacity 0.6s ease;
+    }
+    body.mode-museum .museum-bezel {
+      opacity: 1;
+    }
+
     .bg-img {
       position: absolute;
       inset: 0;
       width: 100%;
       height: 100%;
       object-fit: cover;
+      object-position: center center;
       opacity: 0;
       z-index: 1;
       transform: translate3d(0, 0, 0) scale(1.0);
       will-change: opacity, transform;
       backface-visibility: hidden;
       -webkit-backface-visibility: hidden;
+      transition: object-position 0.65s ease;
+    }
+    .bg-img.fit-contain {
+      object-fit: contain;
+      padding: 8px 0 42px;
+    }
+    body.ambient .bg-img.fit-contain {
+      padding: 18px 0 24px;
     }
     .bg-img.drift {
-      animation: kenBurns 36s linear forwards;
+      animation: kenBurns 38s linear forwards;
     }
     @keyframes kenBurns {
       from { transform: translate3d(0, 0, 0) scale(1.0); }
-      to { transform: translate3d(0, 0, 0) scale(1.045); }
+      to { transform: translate3d(0, 0, 0) scale(1.042); }
+    }
+
+    /* Living Sky atmospheric weather canvas (active only in mode-living) */
+    #weatherCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 1;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.8s ease;
+    }
+    body.mode-living #weatherCanvas {
+      opacity: 1;
     }
 
     /* Cinematic gradient scrim: vivid upper photo, crisp lower UI; lightens in Ambient mode */
@@ -104,6 +200,16 @@ const RAW_TV_HOME_HTML = `<!doctype html>
         );
       transition: opacity 0.85s ease;
     }
+    body.mode-earth .bg-scrim {
+      background:
+        linear-gradient(
+          180deg,
+          rgba(0, 0, 0, 0.15) 0%,
+          rgba(0, 0, 0, 0.0) 35%,
+          rgba(0, 0, 0, 0.36) 72%,
+          rgba(0, 0, 0, 0.72) 100%
+        );
+    }
     body.ambient .bg-scrim {
       opacity: 0;
     }
@@ -120,9 +226,13 @@ const RAW_TV_HOME_HTML = `<!doctype html>
           180deg,
           rgba(4, 8, 18, 0.0) 0%,
           rgba(4, 8, 18, 0.0) 64%,
-          rgba(4, 8, 18, 0.56) 100%
+          rgba(4, 8, 18, 0.58) 100%
         );
       transition: opacity 0.85s ease;
+    }
+    body.mode-museum.ambient .ambient-scrim {
+      inset: 22px 34px;
+      margin: 14px;
     }
     body.ambient .ambient-scrim {
       opacity: 1;
@@ -154,10 +264,13 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       z-index: 2;
       width: 100%;
       height: 100%;
-      padding: 22px 38px 18px;
+      padding: 24px 40px 20px;
       display: flex;
       flex-direction: column;
       transition: opacity 0.75s cubic-bezier(0.22, 1, 0.36, 1), transform 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    body.mode-museum .screen {
+      padding: 32px 46px 28px;
     }
     body.ambient .screen {
       opacity: 0;
@@ -165,7 +278,7 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       pointer-events: none;
     }
 
-    /* Minimal Projectivy-style top bar */
+    /* Minimal top bar */
     .topbar {
       display: flex;
       align-items: flex-start;
@@ -183,37 +296,7 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       font-weight: 700;
       letter-spacing: 0.01em;
       color: rgba(248, 250, 252, 0.90);
-      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.78);
-      margin-right: 4px;
-    }
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.02em;
-      background: rgba(8, 13, 24, 0.44);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      color: rgba(226, 232, 240, 0.85);
-    }
-    .pill .dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: #94a3b8;
-    }
-    .pill.ok {
-      border-color: rgba(74, 222, 128, 0.35);
-      color: #dcfce7;
-    }
-    .pill.ok .dot {
-      background: #4ade80;
-      box-shadow: 0 0 8px rgba(74, 222, 128, 0.72);
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.82);
     }
 
     .clock-group {
@@ -227,7 +310,7 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       font-weight: 300;
       color: rgba(255, 255, 255, 0.95);
       letter-spacing: 0.015em;
-      text-shadow: 0 2px 18px rgba(0, 0, 0, 0.68);
+      text-shadow: 0 2px 18px rgba(0, 0, 0, 0.72);
     }
     .meta-sub {
       display: flex;
@@ -236,15 +319,15 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       margin-top: 4px;
       font-size: 12px;
       font-weight: 500;
-      color: rgba(241, 245, 249, 0.84);
+      color: rgba(241, 245, 249, 0.86);
       letter-spacing: 0.02em;
-      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.82);
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.85);
     }
     .weather-chip {
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      color: rgba(255, 255, 255, 0.92);
+      color: rgba(255, 255, 255, 0.94);
     }
     .weather-chip:empty {
       display: none;
@@ -256,13 +339,13 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       width: 15px;
       height: 15px;
       flex: 0 0 auto;
-      filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.6));
+      filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.65));
     }
 
-    /* Open upper-canvas breathing room so the high-res landscape shines through */
+    /* Open upper-canvas breathing room so artwork / planet / landscape shines through */
     .hero-spacer {
       flex: 1 1 auto;
-      min-height: 48px;
+      min-height: 44px;
     }
 
     /* Lower floating shelf */
@@ -277,8 +360,8 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       font-size: 12.5px;
       font-weight: 700;
       letter-spacing: 0.04em;
-      color: rgba(248, 250, 252, 0.90);
-      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
+      color: rgba(248, 250, 252, 0.92);
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.88);
       margin: 2px 0 3px 4px;
     }
     .sec-svg {
@@ -292,7 +375,7 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       display: flex;
       align-items: flex-start;
       gap: 18px;
-      padding: 12px 16px 12px;
+      padding: 11px 16px 11px;
       margin: 0 -14px;
       overflow-x: auto;
       scrollbar-width: none;
@@ -301,17 +384,17 @@ const RAW_TV_HOME_HTML = `<!doctype html>
 
     /* Sleek 16:9 floating app banner cards with dynamic brand focus glow */
     .app-slot {
-      flex: 0 0 202px;
+      flex: 0 0 200px;
       display: flex;
       flex-direction: column;
       align-items: flex-start;
-      gap: 8px;
+      gap: 7px;
       outline: none;
       cursor: pointer;
     }
     .app-tile {
-      width: 202px;
-      height: 114px;
+      width: 200px;
+      height: 112px;
       border-radius: 15px;
       overflow: hidden;
       position: relative;
@@ -364,13 +447,13 @@ const RAW_TV_HOME_HTML = `<!doctype html>
     .app-name {
       font-size: 14px;
       font-weight: 600;
-      color: rgba(248, 250, 252, 0.72);
+      color: rgba(248, 250, 252, 0.74);
       padding-left: 4px;
-      max-width: 198px;
+      max-width: 196px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.88);
       transition: color 0.15s ease, transform 0.15s ease;
     }
     .app-slot.focused .app-name {
@@ -381,8 +464,8 @@ const RAW_TV_HOME_HTML = `<!doctype html>
     /* Frosted Glass HDMI Input Cards */
     .input-card {
       flex: 0 0 auto;
-      min-width: 224px;
-      height: 64px;
+      min-width: 220px;
+      height: 62px;
       border-radius: 15px;
       background: var(--glass);
       backdrop-filter: blur(16px);
@@ -431,34 +514,34 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       color: var(--muted);
     }
 
-    /* Bottom utility bar + clean photo location (never clipped) */
+    /* Bottom utility bar + clean photo location & version (never clipped) */
     .bottom-bar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 14px;
+      gap: 12px;
       margin-top: 6px;
       min-width: 0;
     }
     .util-row {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 7px;
       padding: 4px 2px;
       flex: 0 0 auto;
     }
     .util-btn {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      padding: 7px 12px;
+      gap: 5px;
+      padding: 7px 11px;
       border-radius: 999px;
-      background: rgba(8, 13, 24, 0.50);
+      background: rgba(8, 13, 24, 0.54);
       backdrop-filter: blur(14px);
       -webkit-backdrop-filter: blur(14px);
       border: 1.5px solid rgba(255, 255, 255, 0.15);
-      color: rgba(241, 245, 249, 0.88);
-      font-size: 12px;
+      color: rgba(241, 245, 249, 0.90);
+      font-size: 11.5px;
       font-weight: 600;
       outline: none;
       cursor: pointer;
@@ -466,14 +549,14 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease, color 0.14s ease, box-shadow 0.18s ease;
     }
     .util-btn svg {
-      width: 13px;
-      height: 13px;
-      opacity: 0.88;
+      width: 12.5px;
+      height: 12.5px;
+      opacity: 0.90;
       flex: 0 0 auto;
     }
     .util-btn.focused {
       transform: scale(1.06);
-      background: rgba(24, 36, 58, 0.88);
+      background: rgba(24, 36, 58, 0.90);
       border-color: var(--focus-ring);
       color: #ffffff;
       box-shadow:
@@ -490,7 +573,7 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       min-width: 0;
       flex: 1 1 auto;
       text-align: right;
-      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.92);
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.94);
     }
     .photo-location {
       display: inline-flex;
@@ -498,16 +581,16 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       justify-content: flex-end;
       gap: 5px;
       max-width: 100%;
-      font-size: 11.5px;
+      font-size: 11px;
       font-weight: 500;
-      color: rgba(248, 250, 252, 0.88);
+      color: rgba(248, 250, 252, 0.90);
       overflow: hidden;
     }
     .photo-location svg {
-      width: 12px;
-      height: 12px;
+      width: 11.5px;
+      height: 11.5px;
       flex: 0 0 auto;
-      opacity: 0.82;
+      opacity: 0.85;
     }
     .photo-location-text {
       white-space: nowrap;
@@ -517,8 +600,28 @@ const RAW_TV_HOME_HTML = `<!doctype html>
     .photo-location.empty {
       visibility: hidden;
     }
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #4ade80;
+      box-shadow: 0 0 8px rgba(74, 222, 128, 0.9);
+      flex: 0 0 auto;
+      display: none;
+      animation: pulseLive 2.2s ease-in-out infinite;
+    }
+    body.mode-earth .live-dot {
+      display: inline-block;
+    }
+    body.mode-earth .loc-pin-icon {
+      display: none;
+    }
+    @keyframes pulseLive {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
     .ver-tag {
-      font-size: 10px;
+      font-size: 9.5px;
       font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
       color: rgba(203, 213, 225, 0.72);
       white-space: nowrap;
@@ -527,9 +630,9 @@ const RAW_TV_HOME_HTML = `<!doctype html>
     /* Ambient Photo Frame HUD (visible only in body.ambient) */
     .ambient-hud {
       position: fixed;
-      left: 42px;
-      right: 42px;
-      bottom: 30px;
+      left: 44px;
+      right: 44px;
+      bottom: 32px;
       z-index: 4;
       display: flex;
       align-items: flex-end;
@@ -539,6 +642,11 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       transform: translate3d(0, 10px, 0);
       pointer-events: none;
       transition: opacity 0.85s ease, transform 0.85s ease;
+    }
+    body.mode-museum.ambient .ambient-hud {
+      left: 62px;
+      right: 62px;
+      bottom: 48px;
     }
     body.ambient .ambient-hud {
       opacity: 1;
@@ -550,50 +658,65 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       gap: 4px;
     }
     .ambient-clock {
-      font-size: 48px;
+      font-size: 46px;
       font-weight: 200;
       letter-spacing: 0.015em;
       line-height: 1;
-      color: rgba(255, 255, 255, 0.95);
-      text-shadow: 0 3px 22px rgba(0, 0, 0, 0.72);
+      color: rgba(255, 255, 255, 0.96);
+      text-shadow: 0 3px 22px rgba(0, 0, 0, 0.76);
     }
     .ambient-meta {
       display: flex;
       align-items: center;
       gap: 9px;
-      font-size: 14px;
+      font-size: 13.5px;
       font-weight: 500;
-      color: rgba(241, 245, 249, 0.88);
-      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85);
+      color: rgba(241, 245, 249, 0.90);
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.88);
+    }
+    .ambient-right-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2px;
+      max-width: 48vw;
+      text-align: right;
     }
     .ambient-right {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      max-width: 44vw;
-      font-size: 14px;
+      max-width: 100%;
+      font-size: 13.5px;
       font-weight: 500;
-      color: rgba(248, 250, 252, 0.90);
-      text-shadow: 0 2px 14px rgba(0, 0, 0, 0.88);
-      padding-bottom: 3px;
+      color: rgba(248, 250, 252, 0.92);
+      text-shadow: 0 2px 14px rgba(0, 0, 0, 0.92);
     }
     .ambient-right svg {
-      width: 14px;
-      height: 14px;
+      width: 13.5px;
+      height: 13.5px;
       flex: 0 0 auto;
       opacity: 0.86;
     }
     .ambient-right.empty {
       visibility: hidden;
     }
+    .ambient-sub {
+      font-size: 11px;
+      color: rgba(226, 232, 240, 0.72);
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.9);
+    }
+    .ambient-sub:empty {
+      display: none;
+    }
 
-    /* Overlay Modal (All Apps / Status) */
+    /* Overlay Modal (Mode Picker / All Apps / Status) */
     .modal-bg {
       position: fixed;
       inset: 0;
       background: rgba(2, 6, 23, 0.78);
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
       display: none;
       align-items: center;
       justify-content: center;
@@ -603,14 +726,14 @@ const RAW_TV_HOME_HTML = `<!doctype html>
     .modal-card {
       width: 660px;
       max-height: 82vh;
-      background: rgba(15, 23, 42, 0.94);
+      background: rgba(15, 23, 42, 0.95);
       border: 1.5px solid rgba(255, 255, 255, 0.18);
       border-radius: 22px;
       padding: 22px 26px;
       display: flex;
       flex-direction: column;
       gap: 14px;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
     }
     .modal-title {
       font-size: 20px;
@@ -638,11 +761,71 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       align-items: center;
     }
     .modal-item.focused {
-      background: rgba(30, 58, 95, 0.92);
+      background: rgba(30, 58, 95, 0.94);
       border-color: var(--focus-ring);
       color: #ffffff;
     }
     .modal-pkg { font-size: 11.5px; color: var(--muted); font-weight: 400; }
+
+    /* 2x2 Display Mode Picker Cards */
+    .mode-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      padding: 4px 2px;
+    }
+    .mode-card {
+      padding: 15px 16px;
+      border-radius: 16px;
+      background: rgba(30, 41, 59, 0.72);
+      border: 2px solid rgba(255, 255, 255, 0.10);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      cursor: pointer;
+      transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+    }
+    .mode-card.active {
+      border-color: rgba(56, 189, 248, 0.55);
+      background: rgba(14, 42, 71, 0.75);
+    }
+    .mode-card.focused {
+      transform: scale(1.03);
+      background: rgba(30, 58, 95, 0.96);
+      border-color: var(--focus-ring);
+      box-shadow: 0 0 0 1.5px var(--focus-ring), 0 10px 28px rgba(0, 0, 0, 0.55);
+    }
+    .mode-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .mode-card-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .mode-card-badge {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.22);
+      color: #7dd3fc;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+    }
+    .mode-card-desc {
+      font-size: 12px;
+      line-height: 1.35;
+      color: rgba(203, 213, 225, 0.82);
+    }
+
     .modal-pre {
       background: rgba(2, 6, 23, 0.85);
       border-radius: 12px;
@@ -684,10 +867,13 @@ const RAW_TV_HOME_HTML = `<!doctype html>
   </style>
 </head>
 <body>
+  <div class="space-stars"></div>
   <div id="bgStage" class="bg-stage">
     <img id="bg0" class="bg-img" alt="" decoding="async" referrerpolicy="no-referrer" />
     <img id="bg1" class="bg-img" alt="" decoding="async" referrerpolicy="no-referrer" />
+    <div class="museum-bezel"></div>
   </div>
+  <canvas id="weatherCanvas"></canvas>
   <div class="bg-scrim"></div>
   <div class="ambient-scrim"></div>
   <div class="brand-aura"></div>
@@ -723,9 +909,13 @@ const RAW_TV_HOME_HTML = `<!doctype html>
 
       <div class="bottom-bar">
         <div id="utilRow" class="util-row">
+          <div id="modeBtn" class="util-btn" data-action="mode">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+            <span id="modeBtnLabel">Landscapes</span>
+          </div>
           <div class="util-btn" data-action="ambient">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-            Photo Frame
+            Frame
           </div>
           <div class="util-btn" data-action="next_photo">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
@@ -737,7 +927,7 @@ const RAW_TV_HOME_HTML = `<!doctype html>
           </div>
           <div class="util-btn" data-action="all_apps">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
-            All Apps
+            Apps
           </div>
           <div class="util-btn" data-action="settings">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -750,7 +940,8 @@ const RAW_TV_HOME_HTML = `<!doctype html>
         </div>
         <div class="photo-meta">
           <div id="photoLocation" class="photo-location empty">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+            <span class="live-dot"></span>
+            <svg class="loc-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
             <span id="photoLocationText" class="photo-location-text"></span>
           </div>
           <div id="verTag" class="ver-tag">__TV_HOME_VER__ · __TV_HOME_UPDATED__</div>
@@ -768,13 +959,17 @@ const RAW_TV_HOME_HTML = `<!doctype html>
         <span id="ambientWeather" class="weather-chip"></span>
       </div>
     </div>
-    <div id="ambientLocation" class="ambient-right empty">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-      <span id="ambientLocationText" class="photo-location-text"></span>
+    <div class="ambient-right-wrap">
+      <div id="ambientLocation" class="ambient-right empty">
+        <span class="live-dot"></span>
+        <svg class="loc-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+        <span id="ambientLocationText" class="photo-location-text"></span>
+      </div>
+      <div id="ambientSub" class="ambient-sub"></div>
     </div>
   </div>
 
-  <!-- All Apps / Status Modal -->
+  <!-- Mode Picker / All Apps / Status Modal -->
   <div id="modalBg" class="modal-bg">
     <div class="modal-card">
       <h2 id="modalTitle" class="modal-title"></h2>
@@ -789,9 +984,47 @@ const RAW_TV_HOME_HTML = `<!doctype html>
 const bridge = window.TvFreedom || null;
 const WALLPAPER_FEED_URL = "__WALLPAPER_FEED_URL__";
 const WEATHER_URL = "__WEATHER_URL__";
+const TV_PREFS_URL = "__TV_PREFS_URL__";
+
 const FALLBACK_WALLPAPERS = __EMBEDDED_CURATED_JSON__;
+const MUSEUM_ARTWORKS = __EMBEDDED_MUSEUM_JSON__;
+const LIVE_EARTH_VIEWS = __EMBEDDED_EARTH_JSON__;
+const MOOD_LANDSCAPES = __EMBEDDED_MOOD_JSON__;
+
 const SHUFFLE_MS = 35000;
+const EARTH_SHUFFLE_MS = 60000;
 const AMBIENT_IDLE_MS = 60000;
+
+const DISPLAY_MODES = [
+  {
+    id: "landscapes",
+    shortLabel: "Landscapes",
+    title: "Landscapes",
+    icon: "🏔",
+    desc: "Ultra-crisp 2560×1440 photography from around the world with clean geographic locations.",
+  },
+  {
+    id: "museum",
+    shortLabel: "Museum",
+    title: "Museum Gallery",
+    icon: "🖼",
+    desc: "Masterpiece paintings from the Art Institute of Chicago framed in a warm gallery mat.",
+  },
+  {
+    id: "earth",
+    shortLabel: "Live Earth",
+    title: "Live Earth",
+    icon: "🌍",
+    desc: "Real-time NOAA GOES-18 & GOES-19 satellite views of Planet Earth from orbit.",
+  },
+  {
+    id: "living",
+    shortLabel: "Living Sky",
+    title: "Living Weather",
+    icon: "🌦",
+    desc: "Mood-matched landscapes with subtle live rain, snow, mist, or starlight synced to your weather.",
+  },
+];
 
 let state = {
   cloudConnected: false,
@@ -822,6 +1055,13 @@ let lastGridKey = "";
 let ambientMode = false;
 let ambientIdleTimer = null;
 
+/* ==================== Display Mode State ==================== */
+let backdropMode = "landscapes";
+let lastCloudBackdropMode = "";
+let landscapePool = FALLBACK_WALLPAPERS.slice();
+let bingLoadedCount = 0;
+let lastWeatherData = null;
+
 /* ==================== Ambient Photo Frame Mode ==================== */
 function setAmbientMode(on) {
   if (on && modalOpen) return;
@@ -845,23 +1085,228 @@ function resetAmbientTimer() {
   }, AMBIENT_IDLE_MS);
 }
 
-/* ==================== Bulletproof Zero-Flash Wallpaper Engine ==================== */
-let wallpaperPool = FALLBACK_WALLPAPERS.slice();
+/* ==================== Living Weather Atmospheric Canvas ==================== */
+const weatherCanvas = document.getElementById("weatherCanvas");
+const wCtx = weatherCanvas ? weatherCanvas.getContext("2d") : null;
+let weatherAnimId = null;
+let weatherParticles = [];
+let weatherEffectType = "clear";
+let lastCanvasFrame = 0;
+
+function deriveWeatherMood() {
+  const w = lastWeatherData;
+  if (!w || !w.ok) {
+    const hr = new Date().getHours();
+    return hr >= 20 || hr < 6 ? "night" : "clear";
+  }
+  const c = Number(w.code || 0);
+  if ((c >= 51 && c <= 67) || (c >= 80 && c <= 82) || c >= 95) return "rain";
+  if ((c >= 71 && c <= 77) || c === 85 || c === 86) return "snow";
+  if (w.isDay === false) return "night";
+  if (c === 3 || c === 45 || c === 48) return "cloudy";
+  return "clear";
+}
+
+function resizeWeatherCanvas() {
+  if (!weatherCanvas) return;
+  const w = Math.max(640, window.innerWidth || 960);
+  const h = Math.max(360, window.innerHeight || 540);
+  if (weatherCanvas.width !== w || weatherCanvas.height !== h) {
+    weatherCanvas.width = w;
+    weatherCanvas.height = h;
+  }
+}
+
+function initWeatherParticles(mood) {
+  weatherEffectType = mood;
+  weatherParticles = [];
+  resizeWeatherCanvas();
+  const W = weatherCanvas ? weatherCanvas.width : 960;
+  const H = weatherCanvas ? weatherCanvas.height : 540;
+
+  if (mood === "rain") {
+    for (let i = 0; i < 62; i++) {
+      weatherParticles.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        len: 14 + Math.random() * 20,
+        speed: 8 + Math.random() * 7,
+        alpha: 0.14 + Math.random() * 0.22,
+      });
+    }
+  } else if (mood === "snow") {
+    for (let i = 0; i < 54; i++) {
+      weatherParticles.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        r: 1.4 + Math.random() * 2.8,
+        vy: 0.45 + Math.random() * 0.9,
+        vx: -0.3 + Math.random() * 0.6,
+        phase: Math.random() * Math.PI * 2,
+        alpha: 0.28 + Math.random() * 0.45,
+      });
+    }
+  } else if (mood === "night") {
+    for (let i = 0; i < 55; i++) {
+      weatherParticles.push({
+        x: Math.random() * W,
+        y: Math.random() * (H * 0.62),
+        r: 0.7 + Math.random() * 1.4,
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.015 + Math.random() * 0.025,
+      });
+    }
+  } else if (mood === "cloudy") {
+    for (let i = 0; i < 6; i++) {
+      weatherParticles.push({
+        x: Math.random() * W,
+        y: H * (0.14 + Math.random() * 0.42),
+        rx: 180 + Math.random() * 220,
+        ry: 38 + Math.random() * 44,
+        vx: 0.16 + Math.random() * 0.22,
+        alpha: 0.055 + Math.random() * 0.045,
+      });
+    }
+  } else {
+    // Clear sunny day: subtle floating warm dust/light motes
+    for (let i = 0; i < 28; i++) {
+      weatherParticles.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        r: 1.2 + Math.random() * 2.2,
+        vx: 0.12 + Math.random() * 0.25,
+        vy: -0.15 - Math.random() * 0.2,
+        phase: Math.random() * Math.PI * 2,
+        alpha: 0.14 + Math.random() * 0.22,
+      });
+    }
+  }
+}
+
+function renderWeatherFrame(ts) {
+  if (backdropMode !== "living" || document.hidden || !wCtx || !weatherCanvas) {
+    weatherAnimId = null;
+    return;
+  }
+  weatherAnimId = requestAnimationFrame(renderWeatherFrame);
+  // Cap around ~30fps so Onn GPU stays cool and butter-smooth
+  if (ts - lastCanvasFrame < 32) return;
+  lastCanvasFrame = ts;
+
+  const W = weatherCanvas.width;
+  const H = weatherCanvas.height;
+  wCtx.clearRect(0, 0, W, H);
+
+  if (weatherEffectType === "rain") {
+    wCtx.lineCap = "round";
+    wCtx.lineWidth = 1.1;
+    for (let i = 0; i < weatherParticles.length; i++) {
+      const p = weatherParticles[i];
+      wCtx.strokeStyle = "rgba(198, 228, 255, " + p.alpha.toFixed(3) + ")";
+      wCtx.beginPath();
+      wCtx.moveTo(p.x, p.y);
+      wCtx.lineTo(p.x - p.len * 0.18, p.y + p.len);
+      wCtx.stroke();
+      p.x -= p.speed * 0.18;
+      p.y += p.speed;
+      if (p.y > H + 24) {
+        p.y = -24;
+        p.x = Math.random() * (W + 80);
+      }
+    }
+  } else if (weatherEffectType === "snow") {
+    for (let i = 0; i < weatherParticles.length; i++) {
+      const p = weatherParticles[i];
+      p.phase += 0.025;
+      p.x += p.vx + Math.sin(p.phase) * 0.35;
+      p.y += p.vy;
+      if (p.y > H + 10) { p.y = -10; p.x = Math.random() * W; }
+      if (p.x < -10) p.x = W + 10;
+      if (p.x > W + 10) p.x = -10;
+      wCtx.fillStyle = "rgba(241, 248, 255, " + p.alpha.toFixed(3) + ")";
+      wCtx.beginPath();
+      wCtx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      wCtx.fill();
+    }
+  } else if (weatherEffectType === "night") {
+    for (let i = 0; i < weatherParticles.length; i++) {
+      const p = weatherParticles[i];
+      p.phase += p.speed;
+      const a = 0.14 + (Math.sin(p.phase) * 0.5 + 0.5) * 0.58;
+      wCtx.fillStyle = "rgba(232, 244, 255, " + a.toFixed(3) + ")";
+      wCtx.beginPath();
+      wCtx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      wCtx.fill();
+    }
+  } else if (weatherEffectType === "cloudy") {
+    for (let i = 0; i < weatherParticles.length; i++) {
+      const p = weatherParticles[i];
+      p.x += p.vx;
+      if (p.x - p.rx > W) p.x = -p.rx;
+      const g = wCtx.createRadialGradient(p.x, p.y, p.ry * 0.2, p.x, p.y, p.rx);
+      g.addColorStop(0, "rgba(226, 238, 252, " + p.alpha.toFixed(3) + ")");
+      g.addColorStop(1, "rgba(226, 238, 252, 0)");
+      wCtx.fillStyle = g;
+      wCtx.beginPath();
+      wCtx.ellipse(p.x, p.y, p.rx, p.ry, 0, 0, Math.PI * 2);
+      wCtx.fill();
+    }
+  } else {
+    for (let i = 0; i < weatherParticles.length; i++) {
+      const p = weatherParticles[i];
+      p.phase += 0.02;
+      p.x += p.vx;
+      p.y += p.vy;
+      if (p.y < -10) { p.y = H + 10; p.x = Math.random() * W; }
+      if (p.x > W + 10) p.x = -10;
+      const a = p.alpha * (0.55 + 0.45 * Math.sin(p.phase));
+      wCtx.fillStyle = "rgba(255, 244, 214, " + a.toFixed(3) + ")";
+      wCtx.beginPath();
+      wCtx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      wCtx.fill();
+    }
+  }
+}
+
+function syncWeatherCanvas() {
+  if (backdropMode === "living" && !document.hidden) {
+    const mood = deriveWeatherMood();
+    if (!weatherParticles.length || weatherEffectType !== mood) {
+      initWeatherParticles(mood);
+    }
+    if (!weatherAnimId) {
+      lastCanvasFrame = 0;
+      weatherAnimId = requestAnimationFrame(renderWeatherFrame);
+    }
+  } else {
+    if (weatherAnimId) {
+      cancelAnimationFrame(weatherAnimId);
+      weatherAnimId = null;
+    }
+    if (wCtx && weatherCanvas) wCtx.clearRect(0, 0, weatherCanvas.width, weatherCanvas.height);
+  }
+}
+
+window.addEventListener("resize", () => {
+  if (backdropMode === "living") initWeatherParticles(deriveWeatherMood());
+});
+
+/* ==================== Bulletproof Multi-Mode Backdrop Engine ==================== */
 let wallpaperDeck = [];
 let failedUrls = new Set();
 let activeBgSlot = -1;
 let zCounter = 10;
 let preloadedItem = null;
-let preloadedImg = null; // keep reference so WebView memory cache holds decoded image
+let preloadedImg = null;
 let preloadingInFlight = false;
 let currentPhotoUrl = "";
 let currentPhotoMeta = null;
-let bingLoadedCount = 0;
 let lastPhotoError = "";
 let shuffleTimer = null;
 let cleanupTimer = null;
 let hiddenAt = 0;
 let transitionSeq = 0;
+let earthIdx = 0;
 
 function shuffleArray(list) {
   const arr = list.slice();
@@ -874,10 +1319,38 @@ function shuffleArray(list) {
   return arr;
 }
 
+function getActivePool() {
+  if (backdropMode === "museum") {
+    return MUSEUM_ARTWORKS;
+  }
+  if (backdropMode === "earth") {
+    // 10-minute cache-buster so NOAA satellite imagery updates live across the day
+    const bucket = Math.floor(Date.now() / (10 * 60 * 1000));
+    return LIVE_EARTH_VIEWS.map((v) => ({
+      ...v,
+      url: v.url + "?t=" + bucket,
+    }));
+  }
+  if (backdropMode === "living") {
+    const mood = deriveWeatherMood();
+    const matched = MOOD_LANDSCAPES.filter((x) => x.mood === mood);
+    return matched.length ? matched : MOOD_LANDSCAPES;
+  }
+  return landscapePool;
+}
+
 function nextPhotoFromDeck() {
-  const healthy = wallpaperPool.filter((x) => x && x.url && !failedUrls.has(x.url));
-  const sourcePool = healthy.length ? healthy : wallpaperPool;
-  if (!sourcePool.length) return null;
+  const pool = getActivePool();
+  if (!pool.length) return null;
+
+  if (backdropMode === "earth") {
+    const item = pool[earthIdx % pool.length];
+    earthIdx = (earthIdx + 1) % pool.length;
+    return item;
+  }
+
+  const healthy = pool.filter((x) => x && x.url && !failedUrls.has(x.url));
+  const sourcePool = healthy.length ? healthy : pool;
 
   while (wallpaperDeck.length > 0) {
     const candidate = wallpaperDeck.shift();
@@ -894,21 +1367,29 @@ function nextPhotoFromDeck() {
 }
 
 function updatePhotoLocation(item) {
-  const loc = item && typeof item.location === "string" ? item.location.trim() : "";
+  let loc = item && typeof item.location === "string" ? item.location.trim() : "";
+  let sub = "";
+  if (backdropMode === "museum" && item && item.museum) {
+    sub = item.museum;
+  } else if (backdropMode === "living" && loc) {
+    const cond = lastWeatherData && lastWeatherData.ok && lastWeatherData.condition
+      ? lastWeatherData.condition
+      : deriveWeatherMood();
+    sub = "Living Sky · " + cond;
+  }
+
   const el = document.getElementById("photoLocation");
   const txt = document.getElementById("photoLocationText");
   const aEl = document.getElementById("ambientLocation");
   const aTxt = document.getElementById("ambientLocationText");
+  const aSub = document.getElementById("ambientSub");
   if (txt) txt.textContent = loc;
   if (el) el.classList.toggle("empty", !loc);
   if (aTxt) aTxt.textContent = loc;
   if (aEl) aEl.classList.toggle("empty", !loc);
+  if (aSub) aSub.textContent = sub;
 }
 
-/**
- * Fetches and decodes a high-res image completely off-DOM before ever touching
- * a visible layer. Rejects broken, tiny, or undecodable images cleanly.
- */
 function fetchAndDecodeOffDom(item) {
   return new Promise((resolve, reject) => {
     if (!item || !item.url) {
@@ -926,7 +1407,7 @@ function fetchAndDecodeOffDom(item) {
       img.onload = null;
       img.onerror = null;
       reject(new Error("Timed out loading image"));
-    }, 14000);
+    }, 15000);
 
     const fail = (reason) => {
       if (settled) return;
@@ -939,7 +1420,7 @@ function fetchAndDecodeOffDom(item) {
 
     const succeed = () => {
       if (settled) return;
-      if (!img.naturalWidth || img.naturalWidth < 960 || !img.naturalHeight || img.naturalHeight < 500) {
+      if (!img.naturalWidth || img.naturalWidth < 800 || !img.naturalHeight || img.naturalHeight < 500) {
         fail("Image too small (" + img.naturalWidth + "x" + img.naturalHeight + ")");
         return;
       }
@@ -971,7 +1452,7 @@ async function fetchValidNextPhoto(maxAttempts) {
       lastPhotoError = "";
       return res;
     } catch (err) {
-      failedUrls.add(candidate.url);
+      if (backdropMode !== "earth") failedUrls.add(candidate.url);
       lastPhotoError = (candidate.location || "Photo") + ": " + (err && err.message ? err.message : "load failed");
     }
   }
@@ -980,10 +1461,11 @@ async function fetchValidNextPhoto(maxAttempts) {
 
 async function preloadNextInBackground() {
   if (document.hidden || preloadingInFlight || preloadedItem) return;
+  const targetMode = backdropMode;
   preloadingInFlight = true;
   try {
     const res = await fetchValidNextPhoto(5);
-    if (res) {
+    if (res && backdropMode === targetMode) {
       preloadedItem = res.item;
       preloadedImg = res.img;
     }
@@ -992,13 +1474,6 @@ async function preloadNextInBackground() {
   }
 }
 
-/**
- * Strictly monotonic z-index crossfade:
- *  - Incoming slot always receives zIndex = ++zCounter (strictly on top of outgoing).
- *  - Outgoing stays 100% opaque untouched underneath for the entire fade.
- *  - After incoming finishes fading to opacity: 1, outgoing is hidden with transition:none
- *    while still sitting BELOW incoming. Incoming's zIndex is NEVER lowered.
- */
 function crossfadeToItem(item, decodedRef) {
   const mySeq = ++transitionSeq;
   const nextSlot = activeBgSlot === 0 ? 1 : 0;
@@ -1007,33 +1482,33 @@ function crossfadeToItem(item, decodedRef) {
   const outgoing = prevSlot >= 0 && prevSlot !== nextSlot ? document.getElementById("bg" + prevSlot) : null;
   if (!incoming) return;
 
-  // If a rapid manual skip happens mid-crossfade, lock the current front photo at opacity 1
-  // before mutating the hidden slot's src so nothing can ever reveal the dark backdrop.
   if (outgoing) {
     outgoing.style.transition = "none";
     outgoing.style.opacity = "1";
   }
 
+  const useContain = item && item.fit === "contain";
+  const allowDrift = !useContain && backdropMode !== "museum";
+
   const commitReveal = () => {
     if (mySeq !== transitionSeq) return;
-    if (!incoming.naturalWidth || incoming.naturalWidth < 960) return;
+    if (!incoming.naturalWidth || incoming.naturalWidth < 800) return;
 
     clearTimeout(cleanupTimer);
 
-    // Prepare incoming strictly on top at opacity 0 with zero transition
     incoming.style.transition = "none";
     incoming.style.opacity = "0";
     incoming.classList.remove("drift");
+    incoming.classList.toggle("fit-contain", Boolean(useContain));
     incoming.style.zIndex = String(++zCounter);
 
-    // Force style flush so opacity:0 + new zIndex commit before fade starts
     void incoming.offsetWidth;
 
     requestAnimationFrame(() => {
       if (mySeq !== transitionSeq) return;
-      incoming.style.transition = "opacity 1.6s ease-in-out";
+      incoming.style.transition = "opacity 1.5s ease-in-out";
       incoming.style.opacity = "1";
-      incoming.classList.add("drift");
+      if (allowDrift) incoming.classList.add("drift");
 
       activeBgSlot = nextSlot;
       currentPhotoUrl = item.url;
@@ -1045,24 +1520,21 @@ function crossfadeToItem(item, decodedRef) {
         if (outgoing) {
           outgoing.style.transition = "none";
           outgoing.style.opacity = "0";
-          outgoing.classList.remove("drift");
+          outgoing.classList.remove("drift", "fit-contain");
         }
-        // Release off-DOM ref and preload next photo cleanly in background
         decodedRef = null;
         preloadNextInBackground();
-      }, 1780);
+      }, 1700);
     });
   };
 
-  // Load into incoming DOM img (instant cache hit from off-DOM Image), decode before reveal
   incoming.onload = () => {
     incoming.onload = null;
     incoming.onerror = null;
     if (mySeq !== transitionSeq) return;
     if (typeof incoming.decode === "function") {
       incoming.decode().then(commitReveal, () => {
-        // Keep current outgoing photo safely visible; never blank to navy
-        failedUrls.add(item.url);
+        if (backdropMode !== "earth") failedUrls.add(item.url);
       });
     } else {
       commitReveal();
@@ -1071,10 +1543,10 @@ function crossfadeToItem(item, decodedRef) {
   incoming.onerror = () => {
     incoming.onload = null;
     incoming.onerror = null;
-    failedUrls.add(item.url);
+    if (backdropMode !== "earth") failedUrls.add(item.url);
   };
 
-  if (incoming.src === item.url && incoming.complete && incoming.naturalWidth >= 960) {
+  if (incoming.src === item.url && incoming.complete && incoming.naturalWidth >= 800) {
     incoming.onload = null;
     incoming.onerror = null;
     commitReveal();
@@ -1096,7 +1568,7 @@ async function advanceWallpaper(manual) {
     return;
   }
 
-  if (manual) showToast("Loading next photo…");
+  if (manual) showToast("Loading…");
   const res = await fetchValidNextPhoto(5);
   if (res) {
     crossfadeToItem(res.item, res.img);
@@ -1110,9 +1582,35 @@ function restartShuffleTimer() {
     shuffleTimer = null;
     return;
   }
+  const interval = backdropMode === "earth" ? EARTH_SHUFFLE_MS : SHUFFLE_MS;
   shuffleTimer = setInterval(() => {
     if (!document.hidden) advanceWallpaper(false);
-  }, SHUFFLE_MS);
+  }, interval);
+}
+
+function applyBackdropMode(nextMode, announce) {
+  const valid = DISPLAY_MODES.find((m) => m.id === nextMode);
+  if (!valid) return;
+  const changed = backdropMode !== valid.id;
+  backdropMode = valid.id;
+
+  document.body.classList.remove("mode-landscapes", "mode-museum", "mode-earth", "mode-living");
+  document.body.classList.add("mode-" + backdropMode);
+
+  const lbl = document.getElementById("modeBtnLabel");
+  if (lbl) lbl.textContent = valid.shortLabel;
+
+  syncWeatherCanvas();
+
+  if (changed) {
+    wallpaperDeck = [];
+    preloadedItem = null;
+    preloadedImg = null;
+    earthIdx = 0;
+    restartShuffleTimer();
+    advanceWallpaper(false);
+    if (announce) showToast(valid.icon + " " + valid.title + " mode");
+  }
 }
 
 async function refreshWallpaperFeed() {
@@ -1126,23 +1624,43 @@ async function refreshWallpaperFeed() {
     const valid = data.items.filter((x) => x && typeof x.url === "string" && x.url.indexOf("https://") === 0);
     if (!valid.length) return;
 
-    wallpaperPool = valid;
+    landscapePool = valid;
     bingLoadedCount = typeof data.bingCount === "number" ? data.bingCount : 0;
-    wallpaperDeck = shuffleArray(wallpaperPool);
-
-    if (activeBgSlot === -1) {
-      advanceWallpaper(false);
-    } else if (!preloadedItem) {
-      preloadNextInBackground();
+    if (backdropMode === "landscapes") {
+      wallpaperDeck = shuffleArray(landscapePool);
+      if (activeBgSlot === -1) {
+        advanceWallpaper(false);
+      } else if (!preloadedItem) {
+        preloadNextInBackground();
+      }
     }
   } catch {
-    // Offline or unreachable — keep current wallpaper and curated fallback seamlessly
+    // Offline — keep embedded curated pool seamlessly
+  }
+}
+
+async function refreshCloudPrefs(fromSync) {
+  if (!TV_PREFS_URL || TV_PREFS_URL.indexOf("https://") !== 0) return;
+  try {
+    const resp = await fetch(TV_PREFS_URL, { cache: "no-store" });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const m = data && typeof data.backdropMode === "string" ? data.backdropMode : "";
+    if (!m) return;
+    // Apply on initial boot, or whenever the iPhone user changed the cloud setting
+    if (!lastCloudBackdropMode || m !== lastCloudBackdropMode) {
+      const wasInitial = !lastCloudBackdropMode;
+      lastCloudBackdropMode = m;
+      if (m !== backdropMode) {
+        applyBackdropMode(m, !wasInitial && Boolean(fromSync));
+      }
+    }
+  } catch {
+    // Offline — keep current mode
   }
 }
 
 /* ==================== Minimal Weather ==================== */
-let lastWeatherData = null;
-
 function weatherIconSvg(code, isDay) {
   const c = Number(code || 0);
   if (c === 0 || c === 1) {
@@ -1188,8 +1706,19 @@ async function refreshWeather() {
     if (!resp.ok) return;
     const data = await resp.json();
     if (data && data.ok) {
+      const prevMood = deriveWeatherMood();
       lastWeatherData = data;
       renderWeather(data);
+      const nextMood = deriveWeatherMood();
+      if (backdropMode === "living") {
+        syncWeatherCanvas();
+        if (prevMood !== nextMood) {
+          wallpaperDeck = [];
+          preloadedItem = null;
+          preloadedImg = null;
+          advanceWallpaper(false);
+        }
+      }
     }
   } catch {
     // Offline — keep last reading or hide gracefully
@@ -1204,6 +1733,7 @@ document.addEventListener("visibilitychange", () => {
       clearInterval(shuffleTimer);
       shuffleTimer = null;
     }
+    syncWeatherCanvas();
   } else {
     const awayMs = hiddenAt ? Date.now() - hiddenAt : 0;
     hiddenAt = 0;
@@ -1215,6 +1745,7 @@ document.addEventListener("visibilitychange", () => {
     }
     restartShuffleTimer();
     resetAmbientTimer();
+    syncWeatherCanvas();
   }
 });
 
@@ -1269,19 +1800,6 @@ setInterval(updateClock, 15000);
 function tintGlass(hex) {
   const rgb = hexToRgbTuple(hex);
   return "linear-gradient(135deg, rgba(" + rgb + ",0.58) 0%, rgba(10,15,28,0.74) 100%)";
-}
-
-function renderStatus() {
-  const cPill = document.getElementById("cloudPill");
-  if (cPill) {
-    cPill.className = "pill" + (state.cloudConnected ? " ok" : "");
-    cPill.innerHTML = '<span class="dot"></span>' + (state.cloudConnected ? "Cloud" : "Offline");
-  }
-  const lPill = document.getElementById("lgPill");
-  if (lPill) {
-    lPill.className = "pill" + (state.lgReady ? " ok" : "");
-    lPill.innerHTML = '<span class="dot"></span>' + (state.lgReady ? "LG TV" : "LG Standby");
-  }
 }
 
 function getVisibleInputs() {
@@ -1431,7 +1949,9 @@ function applyFocus() {
 }
 
 function handleUtility(action) {
-  if (action === "ambient") {
+  if (action === "mode") {
+    openModeModal();
+  } else if (action === "ambient") {
     setAmbientMode(true);
   } else if (action === "next_photo") {
     advanceWallpaper(true);
@@ -1445,6 +1965,51 @@ function handleUtility(action) {
   } else if (action === "status") {
     openStatusModal();
   }
+}
+
+function openModeModal() {
+  clearTimeout(ambientIdleTimer);
+  document.getElementById("modalTitle").textContent = "Display Mode";
+  const body = document.getElementById("modalBody");
+  body.innerHTML = "";
+
+  const grid = document.createElement("div");
+  grid.className = "mode-grid";
+  modalItems = [];
+  let activeIdx = 0;
+
+  DISPLAY_MODES.forEach((m, idx) => {
+    const isAct = m.id === backdropMode;
+    if (isAct) activeIdx = idx;
+
+    const card = document.createElement("div");
+    card.className = "mode-card" + (isAct ? " active" : "");
+    card.innerHTML =
+      '<div class="mode-card-top">' +
+        '<div class="mode-card-title"><span>' + m.icon + '</span><span>' + m.title + '</span></div>' +
+        (isAct ? '<span class="mode-card-badge">Active</span>' : '') +
+      '</div>' +
+      '<div class="mode-card-desc">' + m.desc + '</div>';
+    card._onActivate = () => {
+      closeModal();
+      applyBackdropMode(m.id, true);
+    };
+    card.onclick = () => card._onActivate();
+    grid.appendChild(card);
+    modalItems.push(card);
+  });
+  body.appendChild(grid);
+
+  const actions = document.getElementById("modalActions");
+  actions.innerHTML = "";
+  const closeBtn = makeModalBtn("Close", closeModal);
+  actions.appendChild(closeBtn);
+  modalItems.push(closeBtn);
+
+  modalOpen = true;
+  modalIdx = activeIdx;
+  document.getElementById("modalBg").classList.add("open");
+  applyModalFocus();
 }
 
 function openAllAppsModal() {
@@ -1495,9 +2060,10 @@ function openStatusModal() {
   body.innerHTML = "";
   const pre = document.createElement("pre");
   pre.className = "modal-pre";
+  const curPool = getActivePool();
   const wpInfo = currentPhotoMeta
-    ? ((currentPhotoMeta.location || "Photo") + " (" + wallpaperPool.length + " photos, " + bingLoadedCount + " live)")
-    : ("Loading (" + wallpaperPool.length + " photos)");
+    ? ((currentPhotoMeta.location || "Photo") + " (" + curPool.length + " in " + backdropMode + ")")
+    : ("Loading (" + curPool.length + " in " + backdropMode + ")");
   const nextInfo = preloadedItem ? ("Ready: " + (preloadedItem.location || "Photo")) : "Preloading…";
   const weatherInfo = lastWeatherData && lastWeatherData.ok
     ? (lastWeatherData.temp + "°" + lastWeatherData.unit + " " + lastWeatherData.condition + (lastWeatherData.city ? " (" + lastWeatherData.city + ")" : ""))
@@ -1508,9 +2074,9 @@ function openStatusModal() {
     " | Accessibility: " + (state.a11yConnected ? "ON" : "OFF") +
     "\\nHome Override: " + (state.overrideHome ? "ON" : "Paused") +
     " | LG IP: " + (state.lgIp || "(not set)") +
-    "\\nWeather: " + weatherInfo +
-    "\\nPhoto: " + wpInfo +
-    "\\nNext Photo: " + nextInfo + (lastPhotoError ? (" | Last skip: " + lastPhotoError) : "") +
+    "\\nDisplay Mode: " + backdropMode + " | Weather: " + weatherInfo +
+    "\\nNow Showing: " + wpInfo +
+    "\\nNext Up: " + nextInfo + (lastPhotoError ? (" | Last skip: " + lastPhotoError) : "") +
     "\\n\\nRecent Log (newest at bottom):\\n" + (state.logs || "(no logs yet)");
   body.appendChild(pre);
 
@@ -1574,7 +2140,6 @@ window.addEventListener("keydown", (e) => {
   }
   e.preventDefault();
 
-  // First keypress in Ambient Photo Frame mode wakes the UI cleanly without launching anything
   if (ambientMode) {
     setAmbientMode(false);
     return;
@@ -1623,7 +2188,6 @@ window.addEventListener("keydown", (e) => {
       focusCol = Math.min(focusCol, Math.max(0, rows[focusRow].length - 1));
       applyFocus();
     } else {
-      // Pressing Up from the top Apps row gently enters Ambient Photo Frame mode
       setAmbientMode(true);
     }
   } else if (k === "Enter" || k === " ") {
@@ -1634,6 +2198,7 @@ window.addEventListener("keydown", (e) => {
 
 let lastCloudConnected = false;
 let lastWeatherFetchAt = 0;
+let lastPrefsFetchAt = 0;
 let selfReloadRequested = false;
 window.onTvFreedomState = function (next) {
   if (!next || typeof next !== "object") return;
@@ -1651,21 +2216,24 @@ window.onTvFreedomState = function (next) {
     bridge.reconnectAll();
     return;
   }
-  renderStatus();
   renderRows(false);
   if (lastCloudConnected && (!wasConnected || !currentPhotoUrl || bingLoadedCount === 0)) {
     refreshWallpaperFeed();
     if (!currentPhotoUrl) advanceWallpaper(false);
   }
-  if (lastCloudConnected && Date.now() - lastWeatherFetchAt > 15000) {
-    lastWeatherFetchAt = Date.now();
+  const now = Date.now();
+  if (lastCloudConnected && now - lastPrefsFetchAt > 1500) {
+    lastPrefsFetchAt = now;
+    refreshCloudPrefs(true);
+  }
+  if (lastCloudConnected && now - lastWeatherFetchAt > 15000) {
+    lastWeatherFetchAt = now;
     refreshWeather();
   }
 };
 
 function pullState() {
   if (!bridge) {
-    renderStatus();
     renderRows(true);
     return;
   }
@@ -1676,33 +2244,47 @@ function pullState() {
       lastCloudConnected = Boolean(state.cloudConnected);
     }
   } catch {}
-  renderStatus();
   renderRows(false);
 }
 
 pullState();
+document.body.classList.add("mode-landscapes");
 advanceWallpaper(false);
 restartShuffleTimer();
 resetAmbientTimer();
 refreshWallpaperFeed();
 refreshWeather();
+refreshCloudPrefs(false);
 lastWeatherFetchAt = Date.now();
+lastPrefsFetchAt = Date.now();
 setInterval(refreshWallpaperFeed, 6 * 60 * 60 * 1000);
 setInterval(refreshWeather, 20 * 60 * 1000);
 </script>
 </body>
 </html>`;
 
-export const TV_HOME_VERSION = computeVersionHash(RAW_TV_HOME_HTML + EMBEDDED_CURATED_JSON + TV_HOME_UPDATED);
+export const TV_HOME_VERSION = computeVersionHash(
+  RAW_TV_HOME_HTML +
+    EMBEDDED_CURATED_JSON +
+    EMBEDDED_MUSEUM_JSON +
+    EMBEDDED_EARTH_JSON +
+    EMBEDDED_MOOD_JSON +
+    TV_HOME_UPDATED
+);
 
 export function renderTvHomeHtml(workerOrigin: string): string {
   const safeOrigin = workerOrigin.replace(/\/+$/, "");
   const feedUrl = safeOrigin ? `${safeOrigin}/wallpapers.json` : "";
   const weatherUrl = safeOrigin ? `${safeOrigin}/weather.json` : "";
+  const prefsUrl = safeOrigin ? `${safeOrigin}/tv-prefs.json` : "";
   return RAW_TV_HOME_HTML
     .replace(/__TV_HOME_VER__/g, () => TV_HOME_VERSION)
     .replace(/__TV_HOME_UPDATED__/g, () => TV_HOME_UPDATED)
     .replace(/__WALLPAPER_FEED_URL__/g, () => feedUrl)
     .replace(/__WEATHER_URL__/g, () => weatherUrl)
-    .replace(/__EMBEDDED_CURATED_JSON__/g, () => EMBEDDED_CURATED_JSON);
+    .replace(/__TV_PREFS_URL__/g, () => prefsUrl)
+    .replace(/__EMBEDDED_CURATED_JSON__/g, () => EMBEDDED_CURATED_JSON)
+    .replace(/__EMBEDDED_MUSEUM_JSON__/g, () => EMBEDDED_MUSEUM_JSON)
+    .replace(/__EMBEDDED_EARTH_JSON__/g, () => EMBEDDED_EARTH_JSON)
+    .replace(/__EMBEDDED_MOOD_JSON__/g, () => EMBEDDED_MOOD_JSON);
 }

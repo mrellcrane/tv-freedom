@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { BackdropMode } from "./backdrops";
 import { TV_HOME_UPDATED, TV_HOME_VERSION } from "./tv-home";
 
 export interface AppShortcut {
@@ -19,6 +20,7 @@ export interface RemoteConfig {
   onnInputId: string;
   weatherCity: string;
   weatherUnit: "F" | "C";
+  backdropMode: BackdropMode;
 }
 
 export interface Env {
@@ -103,12 +105,16 @@ export class TvHub extends DurableObject<Env> {
 
   private async loadConfig(): Promise<RemoteConfig> {
     const stored = await this.ctx.storage.get<Partial<RemoteConfig>>("config");
+    const bm = stored?.backdropMode;
+    const backdropMode: BackdropMode =
+      bm === "museum" || bm === "earth" || bm === "living" ? bm : "landscapes";
     return {
       apps: Array.isArray(stored?.apps) && stored.apps.length > 0 ? stored.apps : DEFAULT_APPS,
       inputLabels: stored?.inputLabels && typeof stored.inputLabels === "object" ? stored.inputLabels : {},
       onnInputId: typeof stored?.onnInputId === "string" ? stored.onnInputId : "",
       weatherCity: typeof stored?.weatherCity === "string" ? stored.weatherCity : "",
       weatherUnit: stored?.weatherUnit === "C" ? "C" : "F",
+      backdropMode,
     };
   }
 
@@ -434,10 +440,14 @@ export class TvHub extends DurableObject<Env> {
       return Response.json(res);
     }
 
-    // 5. Read / update cloud config (app shortcuts + custom HDMI labels + weather prefs)
+    // 5. Read / update cloud config (app shortcuts + custom HDMI labels + weather & backdrop prefs)
     if (request.method === "GET" && path === "/weather-prefs") {
       const cfg = await this.loadConfig();
-      return Response.json({ weatherCity: cfg.weatherCity, weatherUnit: cfg.weatherUnit });
+      return Response.json({
+        weatherCity: cfg.weatherCity,
+        weatherUnit: cfg.weatherUnit,
+        backdropMode: cfg.backdropMode,
+      });
     }
 
     if (request.method === "GET" && path === "/api/config") {
@@ -493,6 +503,15 @@ export class TvHub extends DurableObject<Env> {
 
       if (body.weatherUnit === "C" || body.weatherUnit === "F") {
         next.weatherUnit = body.weatherUnit;
+      }
+
+      if (
+        body.backdropMode === "landscapes" ||
+        body.backdropMode === "museum" ||
+        body.backdropMode === "earth" ||
+        body.backdropMode === "living"
+      ) {
+        next.backdropMode = body.backdropMode;
       }
 
       await this.ctx.storage.put("config", next);
