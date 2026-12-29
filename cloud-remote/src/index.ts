@@ -1,7 +1,8 @@
 import { clearSessionCookie, createSessionCookie, timingSafeEqualStr, verifySession } from "./auth";
 import { Env, TvHub } from "./hub";
-import { TV_HOME_HTML, TV_HOME_VERSION } from "./tv-home";
+import { renderTvHomeHtml, TV_HOME_VERSION } from "./tv-home";
 import { ICON_SVG, MANIFEST_JSON, renderAppHtml } from "./ui";
+import { getWallpaperFeed } from "./wallpapers";
 
 export { TvHub };
 
@@ -30,6 +31,18 @@ export default {
     if (request.method === "GET" && path === "/icon.svg") {
       return new Response(ICON_SVG, {
         headers: { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=86400" },
+      });
+    }
+
+    // Public landscape wallpaper feed (Bing Daily + curated Chromecast/Unsplash photography; zero sensitive data)
+    if (request.method === "GET" && path === "/wallpapers.json") {
+      const feed = await getWallpaperFeed();
+      return Response.json(feed, {
+        headers: {
+          "Cache-Control": "public, max-age=3600",
+          "X-Content-Type-Options": "nosniff",
+          "Access-Control-Allow-Origin": "https://tv-freedom.local",
+        },
       });
     }
 
@@ -88,7 +101,7 @@ export default {
       if (!auth.startsWith("Bearer ") || !(await timingSafeEqualStr(auth.slice(7).trim(), env.DEVICE_TOKEN))) {
         return new Response("Unauthorized", { status: 401 });
       }
-      return new Response(TV_HOME_HTML, {
+      return new Response(renderTvHomeHtml(url.origin), {
         headers: {
           ...securityHeaders("text/html; charset=utf-8"),
           "X-Tv-Home-Version": TV_HOME_VERSION,

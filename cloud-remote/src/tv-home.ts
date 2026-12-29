@@ -1,14 +1,19 @@
 /**
  * Cloud-served, offline-cached 10-foot TV Home Screen for the Onn 4K Plus.
  *
+ * Projectivy-inspired floating glass layout with shuffling 16:9 Bing Daily
+ * + curated Chromecast/Unsplash landscape photography (30s crossfade cycle).
+ *
  * Edit this file from any cloud Antigravity session and push to `main`:
  * GitHub Actions deploys to Cloudflare Workers, and the Onn automatically
  * downloads, caches locally for offline use, and hot-reloads the new TV UI
  * — zero APK rebuilds, zero ADB, zero MacBook required!
  */
 
+import { CURATED_WALLPAPERS } from "./wallpapers";
+
 /** Update this timestamp whenever deploying a new TV Home UI (version hash updates automatically). */
-export const TV_HOME_UPDATED = "Dec 28, 4:02 PM";
+export const TV_HOME_UPDATED = "Dec 28, 4:20 PM";
 
 function computeVersionHash(str: string): string {
   let h = 2166136261;
@@ -19,6 +24,8 @@ function computeVersionHash(str: string): string {
   return "v-" + (h >>> 0).toString(16).padStart(8, "0");
 }
 
+const EMBEDDED_CURATED_JSON = JSON.stringify(CURATED_WALLPAPERS).replace(/</g, "\\u003c");
+
 const RAW_TV_HOME_HTML = `<!doctype html>
 <html lang="en">
 <head>
@@ -27,14 +34,13 @@ const RAW_TV_HOME_HTML = `<!doctype html>
   <title>TV Freedom</title>
   <style>
     :root {
-      --bg1: #060a13;
-      --bg2: #0f172a;
-      --bg3: #111c33;
       --text: #f8fafc;
-      --muted: #94a3b8;
-      --focus: #38bdf8;
-      --card-border: rgba(148, 163, 184, 0.22);
-      --pill-bg: #111a2c;
+      --muted: rgba(226, 232, 240, 0.72);
+      --focus-ring: rgba(255, 255, 255, 0.96);
+      --focus-glow: rgba(56, 189, 248, 0.34);
+      --glass: rgba(10, 15, 28, 0.54);
+      --glass-strong: rgba(15, 23, 42, 0.78);
+      --glass-border: rgba(255, 255, 255, 0.16);
     }
     * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
     html, body {
@@ -45,216 +51,372 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       overflow: hidden;
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Roboto", "Segoe UI", system-ui, sans-serif;
-      background: linear-gradient(135deg, var(--bg1) 0%, var(--bg2) 52%, var(--bg3) 100%);
+      background: linear-gradient(135deg, #060a13 0%, #0f172a 52%, #111c33 100%);
     }
-    .screen {
+
+    /* Full-bleed crossfading wallpaper stage */
+    .bg-stage {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      overflow: hidden;
+      background: linear-gradient(135deg, #060a13 0%, #0f172a 52%, #111c33 100%);
+    }
+    .bg-img {
+      position: absolute;
+      inset: 0;
       width: 100%;
       height: 100%;
-      padding: 36px 56px 32px;
+      object-fit: cover;
+      opacity: 0;
+      transform: scale(1.0);
+      transition: opacity 1.6s ease-in-out;
+      will-change: opacity, transform;
+    }
+    .bg-img.visible {
+      opacity: 1;
+    }
+    .bg-img.drift {
+      animation: kenBurns 34s linear forwards;
+    }
+    @keyframes kenBurns {
+      from { transform: scale(1.0); }
+      to { transform: scale(1.055); }
+    }
+
+    /* Cinematic gradient scrim: keeps upper landscape bright, lower UI effortless to read */
+    .bg-scrim {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      background:
+        radial-gradient(ellipse at 50% 28%, rgba(4, 8, 18, 0.04) 0%, rgba(4, 8, 18, 0.34) 100%),
+        linear-gradient(
+          180deg,
+          rgba(4, 8, 18, 0.42) 0%,
+          rgba(4, 8, 18, 0.06) 24%,
+          rgba(4, 8, 18, 0.14) 44%,
+          rgba(4, 8, 18, 0.56) 68%,
+          rgba(4, 8, 18, 0.86) 100%
+        );
+    }
+
+    .screen {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      height: 100%;
+      padding: 26px 48px 22px;
       display: flex;
       flex-direction: column;
     }
 
-    /* Header */
-    .header {
+    /* Minimal Projectivy-style top bar */
+    .topbar {
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       justify-content: space-between;
-      margin-bottom: 28px;
     }
     .brand-group {
       display: flex;
       align-items: center;
-      gap: 14px;
+      gap: 10px;
+      padding-top: 4px;
     }
     .brand {
-      font-size: 30px;
-      font-weight: 800;
-      letter-spacing: -0.02em;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      color: rgba(248, 250, 252, 0.88);
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.72);
+      margin-right: 4px;
     }
     .pill {
       display: inline-flex;
       align-items: center;
-      gap: 7px;
-      padding: 5px 13px;
+      gap: 6px;
+      padding: 4px 10px;
       border-radius: 999px;
-      font-size: 13px;
+      font-size: 11px;
       font-weight: 700;
-      background: rgba(30, 41, 59, 0.85);
-      border: 1px solid rgba(148, 163, 184, 0.28);
-      color: #cbd5e1;
+      letter-spacing: 0.02em;
+      background: rgba(8, 13, 24, 0.42);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: rgba(226, 232, 240, 0.85);
     }
     .pill .dot {
-      width: 8px;
-      height: 8px;
+      width: 7px;
+      height: 7px;
       border-radius: 50%;
       background: #94a3b8;
     }
     .pill.ok {
-      background: rgba(19, 42, 34, 0.9);
-      border-color: #166534;
-      color: #86efac;
+      border-color: rgba(74, 222, 128, 0.35);
+      color: #dcfce7;
     }
-    .pill.ok .dot { background: #22c55e; }
-    .ver-pill {
-      display: inline-flex;
-      align-items: center;
-      padding: 5px 12px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 600;
-      font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
-      background: rgba(15, 23, 42, 0.7);
-      border: 1px solid rgba(148, 163, 184, 0.2);
-      color: #94a3b8;
-    }
-    .clock {
-      font-size: 28px;
-      font-weight: 300;
-      color: #cbd5e1;
-      letter-spacing: 0.02em;
+    .pill.ok .dot {
+      background: #4ade80;
+      box-shadow: 0 0 8px rgba(74, 222, 128, 0.7);
     }
 
-    /* Sections */
-    .section-label {
-      font-size: 13px;
-      font-weight: 700;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-      color: var(--muted);
-      margin: 4px 0 14px 4px;
+    .clock-group {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      line-height: 1.05;
     }
-    .row-scroll {
+    .clock {
+      font-size: 38px;
+      font-weight: 300;
+      color: rgba(255, 255, 255, 0.94);
+      letter-spacing: 0.015em;
+      text-shadow: 0 2px 18px rgba(0, 0, 0, 0.65);
+    }
+    .date-line {
+      font-size: 12px;
+      font-weight: 500;
+      color: rgba(241, 245, 249, 0.76);
+      letter-spacing: 0.04em;
+      margin-top: 3px;
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.75);
+    }
+
+    /* Open upper-canvas breathing room so the photo shines through */
+    .hero-spacer {
+      flex: 1 1 auto;
+      min-height: 44px;
+    }
+
+    /* Lower floating shelf */
+    .shelf {
+      display: flex;
+      flex-direction: column;
+    }
+    .section-label {
       display: flex;
       align-items: center;
-      gap: 24px;
-      padding: 16px 18px 28px;
-      margin: -8px -12px 0;
+      gap: 7px;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: rgba(248, 250, 252, 0.9);
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8);
+      margin: 2px 0 4px 4px;
+    }
+    .section-glyph {
+      opacity: 0.85;
+      font-size: 14px;
+    }
+
+    .row-scroll {
+      display: flex;
+      align-items: flex-start;
+      gap: 20px;
+      padding: 14px 18px 16px;
+      margin: 0 -14px;
       overflow-x: auto;
       scrollbar-width: none;
     }
     .row-scroll::-webkit-scrollbar { display: none; }
 
-    /* App Cards */
-    .app-card {
-      flex: 0 0 256px;
-      height: 162px;
-      border-radius: 20px;
-      border: 2px solid var(--card-border);
+    /* Projectivy-style 16:9 floating app banner cards */
+    .app-slot {
+      flex: 0 0 232px;
       display: flex;
       flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 12px;
-      padding: 14px 16px;
+      align-items: flex-start;
+      gap: 9px;
       outline: none;
       cursor: pointer;
-      transition: transform 0.13s ease, border-color 0.13s ease, box-shadow 0.13s ease;
     }
-    .app-card.focused {
-      transform: scale(1.07);
-      border: 3px solid var(--focus);
-      box-shadow: 0 14px 36px rgba(56, 189, 248, 0.28);
+    .app-tile {
+      width: 232px;
+      height: 130px;
+      border-radius: 16px;
+      overflow: hidden;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--glass);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1.5px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+      transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+    }
+    .app-slot.focused .app-tile {
+      transform: scale(1.08);
+      border-color: var(--focus-ring);
+      box-shadow:
+        0 0 0 2.5px var(--focus-ring),
+        0 18px 42px rgba(0, 0, 0, 0.72),
+        0 0 28px var(--focus-glow);
     }
     .app-banner {
-      width: 192px;
-      height: 88px;
-      border-radius: 13px;
+      width: 100%;
+      height: 100%;
       object-fit: cover;
-      background: rgba(2, 6, 23, 0.35);
+      display: block;
+    }
+    .app-icon-wrap {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
     .app-icon {
       width: 66px;
       height: 66px;
       border-radius: 16px;
       object-fit: contain;
+      filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.45));
+    }
+    .app-monogram {
+      font-size: 36px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: rgba(255, 255, 255, 0.92);
+      text-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
     }
     .app-name {
-      font-size: 18px;
-      font-weight: 700;
-      line-height: 1.3;
-      color: var(--text);
-      max-width: 100%;
+      font-size: 15px;
+      font-weight: 600;
+      color: rgba(248, 250, 252, 0.74);
+      padding-left: 4px;
+      max-width: 228px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
+      transition: color 0.14s ease, transform 0.14s ease;
+    }
+    .app-slot.focused .app-name {
+      color: #ffffff;
+      transform: translateY(2px);
     }
 
-    /* HDMI Input Cards */
+    /* Frosted Glass HDMI Input Cards */
     .input-card {
       flex: 0 0 auto;
-      min-width: 300px;
-      height: 94px;
-      border-radius: 18px;
-      background: rgba(19, 29, 49, 0.92);
-      border: 2px solid rgba(40, 57, 86, 0.95);
+      min-width: 248px;
+      height: 74px;
+      border-radius: 16px;
+      background: var(--glass);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1.5px solid var(--glass-border);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
       display: flex;
       align-items: center;
-      gap: 16px;
-      padding: 16px 24px;
+      gap: 14px;
+      padding: 12px 20px;
       outline: none;
       cursor: pointer;
-      transition: transform 0.13s ease, border-color 0.13s ease, box-shadow 0.13s ease, background 0.13s ease;
+      transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
     }
     .input-card.focused {
       transform: scale(1.06);
-      background: #1b2c49;
-      border: 3px solid var(--focus);
-      box-shadow: 0 12px 30px rgba(56, 189, 248, 0.24);
+      background: var(--glass-strong);
+      border-color: var(--focus-ring);
+      box-shadow:
+        0 0 0 2px var(--focus-ring),
+        0 14px 34px rgba(0, 0, 0, 0.62),
+        0 0 22px var(--focus-glow);
     }
     .input-glyph {
-      font-size: 30px;
+      font-size: 26px;
       line-height: 1;
     }
     .input-meta {
       display: flex;
       flex-direction: column;
-      gap: 3px;
+      gap: 2px;
     }
     .input-title {
-      font-size: 18px;
+      font-size: 16px;
       font-weight: 700;
       color: var(--text);
       white-space: nowrap;
     }
     .input-sub {
-      font-size: 13px;
+      font-size: 12px;
       color: var(--muted);
     }
 
-    .spacer { flex: 1; }
-
-    /* Bottom Utility Bar */
+    /* Bottom utility bar + subtle wallpaper credit */
+    .bottom-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-top: 6px;
+    }
     .util-row {
       display: flex;
       align-items: center;
-      gap: 14px;
-      padding: 6px 4px;
+      gap: 10px;
+      padding: 4px 2px;
     }
     .util-btn {
-      padding: 10px 18px;
-      border-radius: 13px;
-      background: var(--pill-bg);
-      border: 1.5px solid #24324b;
-      color: #cbd5e1;
-      font-size: 14px;
-      font-weight: 700;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: rgba(8, 13, 24, 0.5);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1.5px solid rgba(255, 255, 255, 0.15);
+      color: rgba(241, 245, 249, 0.88);
+      font-size: 13px;
+      font-weight: 600;
       outline: none;
       cursor: pointer;
-      transition: transform 0.11s ease, border-color 0.11s ease, background 0.11s ease, color 0.11s ease;
+      white-space: nowrap;
+      transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
     }
     .util-btn.focused {
       transform: scale(1.06);
-      background: #1e293b;
-      border: 2.5px solid var(--focus);
+      background: rgba(24, 36, 58, 0.86);
+      border-color: var(--focus-ring);
       color: #ffffff;
+      box-shadow: 0 0 0 1.5px var(--focus-ring), 0 8px 22px rgba(0, 0, 0, 0.5);
+    }
+
+    .photo-meta {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2px;
+      text-align: right;
+      max-width: 340px;
+      opacity: 0.78;
+      text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
+    }
+    .photo-caption {
+      font-size: 12px;
+      font-weight: 500;
+      color: rgba(248, 250, 252, 0.88);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 340px;
+    }
+    .ver-tag {
+      font-size: 10px;
+      font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+      color: rgba(203, 213, 225, 0.65);
     }
 
     /* Overlay Modal (All Apps / Status) */
     .modal-bg {
       position: fixed;
       inset: 0;
-      background: rgba(2, 6, 23, 0.84);
+      background: rgba(2, 6, 23, 0.78);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
       display: none;
       align-items: center;
       justify-content: center;
@@ -264,14 +426,14 @@ const RAW_TV_HOME_HTML = `<!doctype html>
     .modal-card {
       width: 680px;
       max-height: 82vh;
-      background: #0f172a;
-      border: 2px solid #334155;
+      background: rgba(15, 23, 42, 0.94);
+      border: 1.5px solid rgba(255, 255, 255, 0.18);
       border-radius: 22px;
       padding: 24px 28px;
       display: flex;
       flex-direction: column;
       gap: 14px;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
     }
     .modal-title {
       font-size: 22px;
@@ -289,7 +451,7 @@ const RAW_TV_HOME_HTML = `<!doctype html>
     .modal-item {
       padding: 12px 16px;
       border-radius: 12px;
-      background: #162033;
+      background: rgba(30, 41, 59, 0.75);
       border: 2px solid transparent;
       font-size: 16px;
       font-weight: 600;
@@ -299,13 +461,13 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       align-items: center;
     }
     .modal-item.focused {
-      background: #1e3252;
-      border-color: var(--focus);
+      background: rgba(30, 58, 95, 0.92);
+      border-color: var(--focus-ring);
       color: #ffffff;
     }
     .modal-pkg { font-size: 12px; color: var(--muted); font-weight: 400; }
     .modal-pre {
-      background: #020617;
+      background: rgba(2, 6, 23, 0.85);
       border-radius: 12px;
       padding: 14px;
       font-family: ui-monospace, monospace;
@@ -318,17 +480,20 @@ const RAW_TV_HOME_HTML = `<!doctype html>
     }
     .modal-actions {
       display: flex;
-      gap: 12px;
+      gap: 10px;
       justify-content: flex-end;
     }
     .toast {
       position: fixed;
-      bottom: 26px;
-      right: 52px;
-      background: rgba(15, 23, 42, 0.95);
-      border: 1.5px solid var(--focus);
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(10, 15, 28, 0.9);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1.5px solid rgba(255, 255, 255, 0.3);
       color: #f8fafc;
-      padding: 10px 18px;
+      padding: 9px 18px;
       border-radius: 999px;
       font-size: 14px;
       font-weight: 600;
@@ -336,35 +501,53 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       transition: opacity 0.16s ease;
       pointer-events: none;
       z-index: 60;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
     }
     .toast.show { opacity: 1; }
   </style>
 </head>
 <body>
+  <div id="bgStage" class="bg-stage">
+    <img id="bg0" class="bg-img" alt="" decoding="async" />
+    <img id="bg1" class="bg-img" alt="" decoding="async" />
+  </div>
+  <div class="bg-scrim"></div>
+
   <div class="screen">
-    <div class="header">
+    <div class="topbar">
       <div class="brand-group">
         <div class="brand">TV Freedom</div>
         <div id="cloudPill" class="pill"><span class="dot"></span>Cloud</div>
         <div id="lgPill" class="pill"><span class="dot"></span>LG TV</div>
-        <div id="verPill" class="ver-pill">__TV_HOME_VER__ · __TV_HOME_UPDATED__</div>
       </div>
-      <div id="clock" class="clock">--:--</div>
+      <div class="clock-group">
+        <div id="clock" class="clock">--:--</div>
+        <div id="dateLine" class="date-line"></div>
+      </div>
     </div>
 
-    <div class="section-label">Apps</div>
-    <div id="appsRow" class="row-scroll"></div>
+    <div class="hero-spacer"></div>
 
-    <div class="section-label">HDMI Inputs</div>
-    <div id="inputsRow" class="row-scroll"></div>
+    <div class="shelf">
+      <div class="section-label"><span class="section-glyph">📺</span>TV Apps</div>
+      <div id="appsRow" class="row-scroll"></div>
 
-    <div class="spacer"></div>
+      <div class="section-label"><span class="section-glyph">🔌</span>HDMI Inputs</div>
+      <div id="inputsRow" class="row-scroll"></div>
 
-    <div id="utilRow" class="util-row">
-      <div class="util-btn" data-action="refresh">↻ &nbsp;Refresh Inputs</div>
-      <div class="util-btn" data-action="all_apps">⊞ &nbsp;All Apps</div>
-      <div class="util-btn" data-action="settings">⚙ &nbsp;TV Settings</div>
-      <div class="util-btn" data-action="status">ⓘ &nbsp;Status &amp; Setup</div>
+      <div class="bottom-bar">
+        <div id="utilRow" class="util-row">
+          <div class="util-btn" data-action="next_photo">🖼 &nbsp;Next Photo</div>
+          <div class="util-btn" data-action="refresh">↻ &nbsp;Refresh Inputs</div>
+          <div class="util-btn" data-action="all_apps">⊞ &nbsp;All Apps</div>
+          <div class="util-btn" data-action="settings">⚙ &nbsp;Settings</div>
+          <div class="util-btn" data-action="status">ⓘ &nbsp;Status</div>
+        </div>
+        <div class="photo-meta">
+          <div id="photoCaption" class="photo-caption"></div>
+          <div id="verTag" class="ver-tag">__TV_HOME_VER__ · __TV_HOME_UPDATED__</div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -381,6 +564,10 @@ const RAW_TV_HOME_HTML = `<!doctype html>
 
 <script>
 const bridge = window.TvFreedom || null;
+const WALLPAPER_FEED_URL = "__WALLPAPER_FEED_URL__";
+const FALLBACK_WALLPAPERS = __EMBEDDED_CURATED_JSON__;
+const SHUFFLE_MS = 30000;
+
 let state = {
   cloudConnected: false,
   lgReady: false,
@@ -408,6 +595,161 @@ let modalIdx = 0;
 let toastTimer = null;
 let lastGridKey = "";
 
+/* ==================== Shuffling Wallpaper Engine ==================== */
+let wallpaperPool = FALLBACK_WALLPAPERS.slice();
+let wallpaperDeck = [];
+let activeBgSlot = 0;
+let currentPhotoUrl = "";
+let currentPhotoMeta = null;
+let bingLoadedCount = 0;
+let shuffleTimer = null;
+let hiddenAt = 0;
+let swapSeq = 0;
+
+function shuffleArray(list) {
+  const arr = list.slice();
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
+
+function nextPhotoFromDeck() {
+  if (!wallpaperPool.length) return null;
+  if (!wallpaperDeck.length) {
+    wallpaperDeck = shuffleArray(wallpaperPool);
+    if (wallpaperDeck.length > 1 && wallpaperDeck[0].url === currentPhotoUrl) {
+      wallpaperDeck.push(wallpaperDeck.shift());
+    }
+  }
+  return wallpaperDeck.shift();
+}
+
+function updatePhotoCaption(item) {
+  const el = document.getElementById("photoCaption");
+  if (!el) return;
+  if (!item) {
+    el.textContent = "";
+    return;
+  }
+  const parts = [];
+  if (item.source === "Bing Daily") parts.push("Bing Daily");
+  if (item.title) parts.push(item.title);
+  if (item.credit && item.credit !== "Bing Daily" && item.credit !== "Unsplash") {
+    parts.push(item.credit);
+  }
+  el.textContent = parts.join(" · ");
+}
+
+function showWallpaper(item, retriesLeft, mySeq) {
+  if (!item || !item.url) return;
+  const loader = new Image();
+  loader.referrerPolicy = "no-referrer";
+  loader.onload = () => {
+    if (mySeq !== swapSeq) return;
+    const apply = () => {
+      if (mySeq !== swapSeq) return;
+      const nextSlot = activeBgSlot === 0 ? 1 : 0;
+      const incoming = document.getElementById("bg" + nextSlot);
+      const outgoing = document.getElementById("bg" + activeBgSlot);
+      if (!incoming || !outgoing) return;
+
+      incoming.classList.remove("drift", "visible");
+      incoming.src = item.url;
+      // Force layout reflow so Ken Burns drift restarts cleanly from scale(1.0)
+      void incoming.offsetWidth;
+      incoming.classList.add("visible", "drift");
+      outgoing.classList.remove("visible");
+
+      activeBgSlot = nextSlot;
+      currentPhotoUrl = item.url;
+      currentPhotoMeta = item;
+      updatePhotoCaption(item);
+    };
+    if (typeof loader.decode === "function") {
+      loader.decode().then(apply, apply);
+    } else {
+      apply();
+    }
+  };
+  loader.onerror = () => {
+    if (mySeq !== swapSeq) return;
+    if (retriesLeft > 0) {
+      const next = nextPhotoFromDeck();
+      if (next) showWallpaper(next, retriesLeft - 1, mySeq);
+    }
+  };
+  loader.src = item.url;
+}
+
+function advanceWallpaper(manual) {
+  swapSeq += 1;
+  const item = nextPhotoFromDeck();
+  if (!item) return;
+  showWallpaper(item, 4, swapSeq);
+  if (manual) {
+    showToast("Next wallpaper…");
+    restartShuffleTimer();
+  }
+}
+
+function restartShuffleTimer() {
+  if (shuffleTimer) clearInterval(shuffleTimer);
+  if (document.hidden) {
+    shuffleTimer = null;
+    return;
+  }
+  shuffleTimer = setInterval(() => {
+    if (!document.hidden) advanceWallpaper(false);
+  }, SHUFFLE_MS);
+}
+
+async function refreshWallpaperFeed() {
+  if (!WALLPAPER_FEED_URL || WALLPAPER_FEED_URL.indexOf("https://") !== 0) return;
+  try {
+    const resp = await fetch(WALLPAPER_FEED_URL, { cache: "no-store" });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (!data || !Array.isArray(data.items) || data.items.length === 0) return;
+
+    const valid = data.items.filter((x) => x && typeof x.url === "string" && x.url.indexOf("https://") === 0);
+    if (!valid.length) return;
+
+    wallpaperPool = valid;
+    bingLoadedCount = typeof data.bingCount === "number" ? data.bingCount : 0;
+
+    // Front-load a shuffled mix of fresh Bing Daily + Curated items on next cycle
+    const freshDeck = shuffleArray(wallpaperPool);
+    wallpaperDeck = freshDeck;
+    if (!currentPhotoUrl) {
+      advanceWallpaper(false);
+    }
+  } catch {
+    // Offline or unreachable — keep curated gallery or dark gradient seamlessly
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    hiddenAt = Date.now();
+    if (shuffleTimer) {
+      clearInterval(shuffleTimer);
+      shuffleTimer = null;
+    }
+  } else {
+    const awayMs = hiddenAt ? Date.now() - hiddenAt : 0;
+    hiddenAt = 0;
+    if (awayMs >= 8000) {
+      advanceWallpaper(false);
+    }
+    restartShuffleTimer();
+  }
+});
+
+/* ==================== UI Helpers ==================== */
 function showToast(msg) {
   const el = document.getElementById("toast");
   el.textContent = msg;
@@ -418,22 +760,25 @@ function showToast(msg) {
 
 function updateClock() {
   const now = new Date();
-  const str = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  document.getElementById("clock").textContent = str;
+  document.getElementById("clock").textContent = now.toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  document.getElementById("dateLine").textContent = now.toLocaleDateString([], {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
 }
 updateClock();
 setInterval(updateClock, 15000);
 
-function blendDark(hex, ratio) {
+function tintGlass(hex) {
   if (!/^#[0-9a-fA-F]{6}$/.test(hex || "")) hex = "#0284c7";
   const r = parseInt(hex.slice(1, 3), 16);
   const g = parseInt(hex.slice(3, 5), 16);
   const b = parseInt(hex.slice(5, 7), 16);
-  const br = 16, bg = 24, bb = 40;
-  const nr = Math.round(br * (1 - ratio) + r * ratio);
-  const ng = Math.round(bg * (1 - ratio) + g * ratio);
-  const nb = Math.round(bb * (1 - ratio) + b * ratio);
-  return "rgb(" + nr + "," + ng + "," + nb + ")";
+  return "linear-gradient(135deg, rgba(" + r + "," + g + "," + b + ",0.58) 0%, rgba(10,15,28,0.74) 100%)";
 }
 
 function renderStatus() {
@@ -470,31 +815,49 @@ function renderRows(force) {
   appsRowEl.innerHTML = "";
   const appNodes = [];
   (state.apps || []).forEach((app) => {
-    const card = document.createElement("div");
-    card.className = "app-card";
-    card.style.background = blendDark(app.color, 0.24);
+    const slot = document.createElement("div");
+    slot.className = "app-slot";
+
+    const tile = document.createElement("div");
+    tile.className = "app-tile";
     if (app.bannerDataUri) {
       const img = document.createElement("img");
       img.className = "app-banner";
       img.src = app.bannerDataUri;
-      card.appendChild(img);
+      tile.appendChild(img);
     } else if (app.iconDataUri) {
+      const wrap = document.createElement("div");
+      wrap.className = "app-icon-wrap";
+      wrap.style.background = tintGlass(app.color);
       const img = document.createElement("img");
       img.className = "app-icon";
       img.src = app.iconDataUri;
-      card.appendChild(img);
+      wrap.appendChild(img);
+      tile.appendChild(wrap);
+    } else {
+      const wrap = document.createElement("div");
+      wrap.className = "app-icon-wrap";
+      wrap.style.background = tintGlass(app.color);
+      const mono = document.createElement("div");
+      mono.className = "app-monogram";
+      mono.textContent = (app.name || "?").slice(0, 1).toUpperCase();
+      wrap.appendChild(mono);
+      tile.appendChild(wrap);
     }
+
     const name = document.createElement("div");
     name.className = "app-name";
     name.textContent = app.name;
-    card.appendChild(name);
-    card._onActivate = () => {
+
+    slot.appendChild(tile);
+    slot.appendChild(name);
+    slot._onActivate = () => {
       showToast("Opening " + app.name + "…");
       if (bridge) bridge.launchApp(app.pkg);
     };
-    card.onclick = () => card._onActivate();
-    appsRowEl.appendChild(card);
-    appNodes.push(card);
+    slot.onclick = () => slot._onActivate();
+    appsRowEl.appendChild(slot);
+    appNodes.push(slot);
   });
 
   const inputsRowEl = document.getElementById("inputsRow");
@@ -565,7 +928,9 @@ function applyFocus() {
 }
 
 function handleUtility(action) {
-  if (action === "refresh") {
+  if (action === "next_photo") {
+    advanceWallpaper(true);
+  } else if (action === "refresh") {
     showToast("Refreshing LG inputs…");
     if (bridge) bridge.refreshInputs();
   } else if (action === "all_apps") {
@@ -623,12 +988,16 @@ function openStatusModal() {
   body.innerHTML = "";
   const pre = document.createElement("pre");
   pre.className = "modal-pre";
+  const wpInfo = currentPhotoMeta
+    ? (currentPhotoMeta.source + " — " + currentPhotoMeta.title + " (" + wallpaperPool.length + " photos, " + bingLoadedCount + " Bing Daily)")
+    : ("Loading (" + wallpaperPool.length + " photos)");
   pre.textContent =
     "Cloud: " + (state.cloudConnected ? "Connected" : "Offline") +
     " | LG TV: " + (state.lgReady ? "Ready" : state.lgState) +
     " | Accessibility: " + (state.a11yConnected ? "ON" : "OFF") +
     "\\nHome Override: " + (state.overrideHome ? "ON" : "Paused") +
     " | LG IP: " + (state.lgIp || "(not set)") +
+    "\\nWallpaper: " + wpInfo +
     "\\n\\nRecent Log:\\n" + (state.logs || "(no logs yet)");
   body.appendChild(pre);
 
@@ -731,11 +1100,18 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
+let lastCloudConnected = false;
 window.onTvFreedomState = function (next) {
   if (!next || typeof next !== "object") return;
+  const wasConnected = lastCloudConnected;
   state = { ...state, ...next };
+  lastCloudConnected = Boolean(state.cloudConnected);
   renderStatus();
   renderRows(false);
+  if (lastCloudConnected && (!wasConnected || !currentPhotoUrl || bingLoadedCount === 0)) {
+    refreshWallpaperFeed();
+    if (!currentPhotoUrl) advanceWallpaper(false);
+  }
 };
 
 function pullState() {
@@ -748,6 +1124,7 @@ function pullState() {
     const raw = bridge.getStateJson();
     if (raw) {
       state = { ...state, ...JSON.parse(raw) };
+      lastCloudConnected = Boolean(state.cloudConnected);
     }
   } catch {}
   renderStatus();
@@ -755,11 +1132,22 @@ function pullState() {
 }
 
 pullState();
+advanceWallpaper(false);
+restartShuffleTimer();
+refreshWallpaperFeed();
+setInterval(refreshWallpaperFeed, 6 * 60 * 60 * 1000);
 </script>
 </body>
 </html>`;
 
-export const TV_HOME_VERSION = computeVersionHash(RAW_TV_HOME_HTML + TV_HOME_UPDATED);
-export const TV_HOME_HTML = RAW_TV_HOME_HTML
-  .replace(/__TV_HOME_VER__/g, TV_HOME_VERSION)
-  .replace(/__TV_HOME_UPDATED__/g, TV_HOME_UPDATED);
+export const TV_HOME_VERSION = computeVersionHash(RAW_TV_HOME_HTML + EMBEDDED_CURATED_JSON + TV_HOME_UPDATED);
+
+export function renderTvHomeHtml(workerOrigin: string): string {
+  const safeOrigin = workerOrigin.replace(/\/+$/, "");
+  const feedUrl = safeOrigin ? `${safeOrigin}/wallpapers.json` : "";
+  return RAW_TV_HOME_HTML
+    .replace(/__TV_HOME_VER__/g, () => TV_HOME_VERSION)
+    .replace(/__TV_HOME_UPDATED__/g, () => TV_HOME_UPDATED)
+    .replace(/__WALLPAPER_FEED_URL__/g, () => feedUrl)
+    .replace(/__EMBEDDED_CURATED_JSON__/g, () => EMBEDDED_CURATED_JSON);
+}
