@@ -16,7 +16,7 @@ import { LIVE_EARTH_VIEWS, MOOD_LANDSCAPES, MUSEUM_ARTWORKS } from "./backdrops"
 import { CURATED_WALLPAPERS } from "./wallpapers";
 
 /** Update this timestamp whenever deploying a new TV Home UI (version hash updates automatically). */
-export const TV_HOME_UPDATED = "Dec 28, 7:05 PM";
+export const TV_HOME_UPDATED = "Dec 28, 7:10 PM";
 
 function computeVersionHash(str: string): string {
   let h = 2166136261;
@@ -395,6 +395,17 @@ const RAW_TV_HOME_HTML = `<!doctype html>
     }
     body.mode-museum .planes-pill { top: 28px; }
     body.mode-museum.ambient .planes-pill { top: 40px; }
+    /* My Photos Frame mode: tuck radar into top-right corner so it never covers centered portrait photos */
+    body.mode-photos.ambient .planes-pill {
+      left: auto;
+      right: 18px;
+      transform: translate3d(0, -8px, 0);
+      opacity: 0.9;
+    }
+    body.mode-photos.ambient .planes-pill.has-plane {
+      transform: translate3d(0, 0, 0);
+    }
+    .ambient-right.no-pin .loc-pin-icon { display: none; }
 
     .radar-wrap {
       width: 56px;
@@ -1999,6 +2010,7 @@ function updatePhotoLocation(item) {
   if (el) el.classList.toggle("empty", !loc);
   if (aTxt) aTxt.textContent = loc;
   if (aEl) aEl.classList.toggle("empty", !loc);
+  if (aEl) aEl.classList.toggle("no-pin", backdropMode === "photos" && !stampHasPin);
   if (aSub) aSub.textContent = sub;
 }
 
