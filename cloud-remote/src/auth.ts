@@ -40,6 +40,12 @@ async function signPayload(payload: string, secret: string): Promise<string> {
   return toHex(sig);
 }
 
+/** Derives a deterministic, scoped read-only HMAC token for private TV WebView feeds. */
+export async function deriveScopedToken(secret: string, scope: string): Promise<string> {
+  if (!secret) return "";
+  return (await signPayload(`scope:${scope}`, secret)).slice(0, 40);
+}
+
 export async function createSessionCookie(secret: string, isHttps: boolean): Promise<string> {
   const exp = Math.floor(Date.now() / 1000) + SESSION_TTL_SEC;
   const nonceBytes = new Uint8Array(12);

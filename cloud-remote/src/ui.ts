@@ -525,6 +525,11 @@ export function renderAppHtml(authenticated: boolean): string {
           <button class="mode-opt" data-mode="museum" style="height:44px;font-size:13px;" onclick="setBackdropMode('museum')">🖼 Museum Art</button>
           <button class="mode-opt" data-mode="earth" style="height:44px;font-size:13px;" onclick="setBackdropMode('earth')">🌍 Live Earth</button>
           <button class="mode-opt" data-mode="living" style="height:44px;font-size:13px;" onclick="setBackdropMode('living')">🌦 Living Sky</button>
+          <button class="mode-opt" data-mode="photos" style="height:44px;font-size:13px;grid-column:1 / -1;" onclick="setBackdropMode('photos')">📸 My Google Photos</button>
+        </div>
+        <div class="row" style="margin-top:4px;">
+          <input id="photosAlbumInput" type="text" placeholder="Google Photos share link (photos.app.goo.gl/…)" />
+          <button class="btn-sm primary" onclick="savePhotosAlbum()">Save</button>
         </div>
         <button id="planesToggleBtn" style="height:40px;font-size:13px;margin-top:2px;" onclick="toggleShowPlanes()">✈ Planes Overhead: ON</button>
       </div>
@@ -1034,6 +1039,11 @@ function renderSettings() {
     pBtn.textContent = "✈ Planes Overhead: " + (on ? "ON" : "OFF");
     pBtn.classList.toggle("primary", on);
   }
+
+  const pa = document.getElementById("photosAlbumInput");
+  if (pa && document.activeElement !== pa) {
+    pa.value = STATE.config?.photosAlbumUrl || "";
+  }
 }
 
 function escapeHtml(s) {
@@ -1106,6 +1116,11 @@ async function saveWeatherConfig() {
 
 async function setBackdropMode(backdropMode) {
   await saveConfig({ backdropMode });
+}
+
+async function savePhotosAlbum() {
+  const photosAlbumUrl = (document.getElementById("photosAlbumInput")?.value || "").trim();
+  await saveConfig({ photosAlbumUrl, ...(photosAlbumUrl ? { backdropMode: "photos" } : {}) });
 }
 
 async function toggleShowPlanes() {

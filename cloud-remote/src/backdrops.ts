@@ -6,7 +6,7 @@
  *  - living: Weather- & time-of-day-matched 2560x1440 landscapes paired with live canvas atmosphere
  */
 
-export type BackdropMode = "landscapes" | "museum" | "earth" | "living";
+export type BackdropMode = "landscapes" | "museum" | "earth" | "living" | "photos";
 
 export interface MuseumArtwork {
   url: string;

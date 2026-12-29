@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { BackdropMode } from "./backdrops";
+import { isValidGooglePhotosUrl } from "./google-photos";
 import { TV_HOME_UPDATED, TV_HOME_VERSION } from "./tv-home";
 
 export interface AppShortcut {
@@ -22,6 +23,7 @@ export interface RemoteConfig {
   weatherUnit: "F" | "C";
   backdropMode: BackdropMode;
   showPlanes: boolean;
+  photosAlbumUrl: string;
 }
 
 export interface Env {
@@ -108,7 +110,7 @@ export class TvHub extends DurableObject<Env> {
     const stored = await this.ctx.storage.get<Partial<RemoteConfig>>("config");
     const bm = stored?.backdropMode;
     const backdropMode: BackdropMode =
-      bm === "museum" || bm === "earth" || bm === "living" ? bm : "landscapes";
+      bm === "museum" || bm === "earth" || bm === "living" || bm === "photos" ? bm : "landscapes";
     return {
       apps: Array.isArray(stored?.apps) && stored.apps.length > 0 ? stored.apps : DEFAULT_APPS,
       inputLabels: stored?.inputLabels && typeof stored.inputLabels === "object" ? stored.inputLabels : {},
@@ -117,6 +119,7 @@ export class TvHub extends DurableObject<Env> {
       weatherUnit: stored?.weatherUnit === "C" ? "C" : "F",
       backdropMode,
       showPlanes: typeof stored?.showPlanes === "boolean" ? stored.showPlanes : true,
+      photosAlbumUrl: typeof stored?.photosAlbumUrl === "string" ? stored.photosAlbumUrl : "",
     };
   }
 
@@ -450,6 +453,7 @@ export class TvHub extends DurableObject<Env> {
         weatherUnit: cfg.weatherUnit,
         backdropMode: cfg.backdropMode,
         showPlanes: cfg.showPlanes,
+        photosAlbumUrl: cfg.photosAlbumUrl,
       });
     }
 
@@ -512,13 +516,28 @@ export class TvHub extends DurableObject<Env> {
         body.backdropMode === "landscapes" ||
         body.backdropMode === "museum" ||
         body.backdropMode === "earth" ||
-        body.backdropMode === "living"
+        body.backdropMode === "living" ||
+        body.backdropMode === "photos"
       ) {
         next.backdropMode = body.backdropMode;
       }
 
       if (typeof body.showPlanes === "boolean") {
         next.showPlanes = body.showPlanes;
+      }
+
+      if (typeof body.photosAlbumUrl === "string") {
+        const raw = body.photosAlbumUrl.trim();
+        if (!raw) {
+          next.photosAlbumUrl = "";
+        } else if (isValidGooglePhotosUrl(raw)) {
+          next.photosAlbumUrl = raw;
+        } else {
+          return Response.json(
+            { ok: false, error: "Enter a valid Google Photos share link (https://photos.app.goo.gl/...)" },
+            { status: 400 }
+          );
+        }
       }
 
       await this.ctx.storage.put("config", next);

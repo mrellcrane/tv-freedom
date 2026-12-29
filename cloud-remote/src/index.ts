@@ -1,4 +1,5 @@
-import { clearSessionCookie, createSessionCookie, timingSafeEqualStr, verifySession } from "./auth";
+import { clearSessionCookie, createSessionCookie, deriveScopedToken, timingSafeEqualStr, verifySession } from "./auth";
+import { getGooglePhotosFeed } from "./google-photos";
 import { Env, TvHub } from "./hub";
 import { getOverheadPlanes } from "./planes";
 import { renderTvHomeHtml, TV_HOME_VERSION } from "./tv-home";
@@ -96,23 +97,73 @@ export default {
       });
     }
 
-    // TV display preferences (backdropMode + showPlanes synced from iPhone remote; zero sensitive data)
-    if (request.method === "GET" && path === "/tv-prefs.json") {
-      let backdropMode = "landscapes";
-      let showPlanes = true;
+    // Authenticated personal Google Photos shared album feed (scoped TV HMAC token or iPhone session)
+    if (request.method === "GET" && path === "/my-photos.json") {
+      let authed = await verifySession(request, env.SESSION_SECRET);
+      if (!authed && env.SESSION_SECRET) {
+        const k = url.searchParams.get("k") || "";
+        const expected = await deriveScopedToken(env.SESSION_SECRET, "my-photos");
+        if (k && expected) {
+          authed = await timingSafeEqualStr(k, expected);
+        }
+      }
+      if (!authed) {
+        return Response.json(
+          { ok: false, error: "Unauthorized" },
+          {
+            status: 401,
+            headers: {
+              ...securityHeaders("application/json"),
+              "Access-Control-Allow-Origin": "https://tv-freedom.local",
+            },
+          }
+        );
+      }
+
+      let albumUrl = "";
       try {
         const stub = env.TV_HUB.get(env.TV_HUB.idFromName("living-room"));
         const cfgResp = await stub.fetch("https://internal/weather-prefs");
         if (cfgResp.ok) {
-          const prefs = (await cfgResp.json()) as { backdropMode?: string; showPlanes?: boolean };
+          const prefs = (await cfgResp.json()) as { photosAlbumUrl?: string };
+          if (prefs.photosAlbumUrl) albumUrl = prefs.photosAlbumUrl;
+        }
+      } catch {
+        // ignore
+      }
+      const feed = await getGooglePhotosFeed(albumUrl);
+      return Response.json(feed, {
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+          "Access-Control-Allow-Origin": "https://tv-freedom.local",
+        },
+      });
+    }
+
+    // TV display preferences (backdropMode + showPlanes synced from iPhone remote; zero sensitive data)
+    if (request.method === "GET" && path === "/tv-prefs.json") {
+      let backdropMode = "landscapes";
+      let showPlanes = true;
+      let hasPhotosAlbum = false;
+      try {
+        const stub = env.TV_HUB.get(env.TV_HUB.idFromName("living-room"));
+        const cfgResp = await stub.fetch("https://internal/weather-prefs");
+        if (cfgResp.ok) {
+          const prefs = (await cfgResp.json()) as {
+            backdropMode?: string;
+            showPlanes?: boolean;
+            photosAlbumUrl?: string;
+          };
           if (prefs.backdropMode) backdropMode = prefs.backdropMode;
           if (typeof prefs.showPlanes === "boolean") showPlanes = prefs.showPlanes;
+          hasPhotosAlbum = Boolean(prefs.photosAlbumUrl);
         }
       } catch {
         // use defaults
       }
       return Response.json(
-        { ok: true, backdropMode, showPlanes },
+        { ok: true, backdropMode, showPlanes, hasPhotosAlbum },
         {
           headers: {
             "Cache-Control": "no-store",
@@ -178,7 +229,8 @@ export default {
       if (!auth.startsWith("Bearer ") || !(await timingSafeEqualStr(auth.slice(7).trim(), env.DEVICE_TOKEN))) {
         return new Response("Unauthorized", { status: 401 });
       }
-      return new Response(renderTvHomeHtml(url.origin), {
+      const photosToken = await deriveScopedToken(env.SESSION_SECRET, "my-photos");
+      return new Response(renderTvHomeHtml(url.origin, photosToken), {
         headers: {
           ...securityHeaders("text/html; charset=utf-8"),
           "X-Tv-Home-Version": TV_HOME_VERSION,

@@ -17,7 +17,7 @@ import { LIVE_EARTH_VIEWS, MOOD_LANDSCAPES, MUSEUM_ARTWORKS } from "./backdrops"
 import { CURATED_WALLPAPERS } from "./wallpapers";
 
 /** Update this timestamp whenever deploying a new TV Home UI (version hash updates automatically). */
-export const TV_HOME_UPDATED = "Dec 28, 6:31 PM";
+export const TV_HOME_UPDATED = "Dec 28, 6:45 PM";
 
 function computeVersionHash(str: string): string {
   let h = 2166136261;
@@ -138,6 +138,31 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       opacity: 1;
     }
 
+    .bg-slot {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0;
+      z-index: 1;
+      overflow: hidden;
+      will-change: opacity;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+    }
+    .bg-blur {
+      position: absolute;
+      inset: -6%;
+      width: 112%;
+      height: 112%;
+      object-fit: cover;
+      filter: blur(28px) brightness(0.42) saturate(1.24);
+      transform: translate3d(0, 0, 0) scale(1.06);
+      display: none;
+    }
+    .bg-slot.is-portrait .bg-blur {
+      display: block;
+    }
     .bg-img {
       position: absolute;
       inset: 0;
@@ -145,13 +170,16 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       height: 100%;
       object-fit: cover;
       object-position: center center;
-      opacity: 0;
-      z-index: 1;
       transform: translate3d(0, 0, 0) scale(1.0);
-      will-change: opacity, transform;
+      will-change: transform;
       backface-visibility: hidden;
       -webkit-backface-visibility: hidden;
       transition: object-position 0.65s ease;
+    }
+    .bg-slot.is-portrait .bg-img {
+      object-fit: contain;
+      padding: 10px 0 10px;
+      filter: drop-shadow(0 16px 42px rgba(0, 0, 0, 0.72));
     }
     .bg-img.fit-contain {
       object-fit: contain;
@@ -954,8 +982,14 @@ const RAW_TV_HOME_HTML = `<!doctype html>
 <body>
   <div class="space-stars"></div>
   <div id="bgStage" class="bg-stage">
-    <img id="bg0" class="bg-img" alt="" decoding="async" referrerpolicy="no-referrer" />
-    <img id="bg1" class="bg-img" alt="" decoding="async" referrerpolicy="no-referrer" />
+    <div id="bgSlot0" class="bg-slot">
+      <img id="bgBlur0" class="bg-blur" alt="" decoding="async" referrerpolicy="no-referrer" />
+      <img id="bg0" class="bg-img" alt="" decoding="async" referrerpolicy="no-referrer" />
+    </div>
+    <div id="bgSlot1" class="bg-slot">
+      <img id="bgBlur1" class="bg-blur" alt="" decoding="async" referrerpolicy="no-referrer" />
+      <img id="bg1" class="bg-img" alt="" decoding="async" referrerpolicy="no-referrer" />
+    </div>
     <div class="museum-bezel"></div>
   </div>
   <canvas id="weatherCanvas"></canvas>
@@ -1081,6 +1115,7 @@ const WALLPAPER_FEED_URL = "__WALLPAPER_FEED_URL__";
 const WEATHER_URL = "__WEATHER_URL__";
 const TV_PREFS_URL = "__TV_PREFS_URL__";
 const PLANES_URL = "__PLANES_URL__";
+const PHOTOS_FEED_URL = "__PHOTOS_FEED_URL__";
 
 const FALLBACK_WALLPAPERS = __EMBEDDED_CURATED_JSON__;
 const MUSEUM_ARTWORKS = __EMBEDDED_MUSEUM_JSON__;
@@ -1119,6 +1154,14 @@ const DISPLAY_MODES = [
     title: "Living Weather",
     icon: "🌦",
     desc: "Mood-matched landscapes with subtle live rain, snow, mist, or starlight synced to your weather.",
+  },
+  {
+    id: "photos",
+    shortLabel: "My Photos",
+    title: "My Google Photos",
+    icon: "📸",
+    desc: "Shuffles your shared Google Photos album with smart ambient framing for vertical photos.",
+    spanFull: true,
   },
 ];
 
@@ -1415,12 +1458,15 @@ function shuffleArray(list) {
   return arr;
 }
 
+let personalPhotosPool = [];
+let personalAlbumTitle = "";
+let hasPersonalAlbum = false;
+
 function getActivePool() {
   if (backdropMode === "museum") {
     return MUSEUM_ARTWORKS;
   }
   if (backdropMode === "earth") {
-    // 10-minute cache-buster so NOAA satellite imagery updates live across the day
     const bucket = Math.floor(Date.now() / (10 * 60 * 1000));
     return LIVE_EARTH_VIEWS.map((v) => ({
       ...v,
@@ -1431,6 +1477,9 @@ function getActivePool() {
     const mood = deriveWeatherMood();
     const matched = MOOD_LANDSCAPES.filter((x) => x.mood === mood);
     return matched.length ? matched : MOOD_LANDSCAPES;
+  }
+  if (backdropMode === "photos") {
+    return personalPhotosPool.length ? personalPhotosPool : landscapePool;
   }
   return landscapePool;
 }
@@ -1472,6 +1521,8 @@ function updatePhotoLocation(item) {
       ? lastWeatherData.condition
       : deriveWeatherMood();
     sub = "Living Sky · " + cond;
+  } else if (backdropMode === "photos" && personalPhotosPool.length) {
+    sub = personalPhotosPool.length + " photos";
   }
 
   const el = document.getElementById("photoLocation");
@@ -1484,6 +1535,12 @@ function updatePhotoLocation(item) {
   if (aTxt) aTxt.textContent = loc;
   if (aEl) aEl.classList.toggle("empty", !loc);
   if (aSub) aSub.textContent = sub;
+}
+
+function isValidImageDims(w, h) {
+  const longSide = Math.max(w || 0, h || 0);
+  const shortSide = Math.min(w || 0, h || 0);
+  return longSide >= 800 && shortSide >= 360;
 }
 
 function fetchAndDecodeOffDom(item) {
@@ -1516,7 +1573,7 @@ function fetchAndDecodeOffDom(item) {
 
     const succeed = () => {
       if (settled) return;
-      if (!img.naturalWidth || img.naturalWidth < 800 || !img.naturalHeight || img.naturalHeight < 500) {
+      if (!isValidImageDims(img.naturalWidth, img.naturalHeight)) {
         fail("Image too small (" + img.naturalWidth + "x" + img.naturalHeight + ")");
         return;
       }
@@ -1572,51 +1629,63 @@ async function preloadNextInBackground() {
 
 function crossfadeToItem(item, decodedRef) {
   const mySeq = ++transitionSeq;
-  const nextSlot = activeBgSlot === 0 ? 1 : 0;
-  const prevSlot = activeBgSlot;
-  const incoming = document.getElementById("bg" + nextSlot);
-  const outgoing = prevSlot >= 0 && prevSlot !== nextSlot ? document.getElementById("bg" + prevSlot) : null;
-  if (!incoming) return;
+  const nextSlotIdx = activeBgSlot === 0 ? 1 : 0;
+  const prevSlotIdx = activeBgSlot;
+  const incomingSlot = document.getElementById("bgSlot" + nextSlotIdx);
+  const incoming = document.getElementById("bg" + nextSlotIdx);
+  const incomingBlur = document.getElementById("bgBlur" + nextSlotIdx);
+  const outgoingSlot = prevSlotIdx >= 0 && prevSlotIdx !== nextSlotIdx ? document.getElementById("bgSlot" + prevSlotIdx) : null;
+  const outgoingImg = prevSlotIdx >= 0 && prevSlotIdx !== nextSlotIdx ? document.getElementById("bg" + prevSlotIdx) : null;
+  if (!incomingSlot || !incoming) return;
 
-  if (outgoing) {
-    outgoing.style.transition = "none";
-    outgoing.style.opacity = "1";
+  if (outgoingSlot) {
+    outgoingSlot.style.transition = "none";
+    outgoingSlot.style.opacity = "1";
   }
 
   const useContain = item && item.fit === "contain";
-  const allowDrift = !useContain && backdropMode !== "museum";
 
   const commitReveal = () => {
     if (mySeq !== transitionSeq) return;
-    if (!incoming.naturalWidth || incoming.naturalWidth < 800) return;
+    if (!isValidImageDims(incoming.naturalWidth, incoming.naturalHeight)) return;
 
     clearTimeout(cleanupTimer);
 
-    incoming.style.transition = "none";
-    incoming.style.opacity = "0";
+    const isPortrait = Boolean(item && item.portrait) || (backdropMode === "photos" && incoming.naturalHeight > incoming.naturalWidth);
+    const allowDrift = !useContain && !isPortrait && backdropMode !== "museum";
+
+    incomingSlot.style.transition = "none";
+    incomingSlot.style.opacity = "0";
+    incomingSlot.classList.toggle("is-portrait", isPortrait);
+    if (incomingBlur) {
+      incomingBlur.src = isPortrait ? item.url : "";
+    }
     incoming.classList.remove("drift");
     incoming.classList.toggle("fit-contain", Boolean(useContain));
-    incoming.style.zIndex = String(++zCounter);
+    incomingSlot.style.zIndex = String(++zCounter);
 
-    void incoming.offsetWidth;
+    void incomingSlot.offsetWidth;
 
     requestAnimationFrame(() => {
       if (mySeq !== transitionSeq) return;
-      incoming.style.transition = "opacity 1.5s ease-in-out";
-      incoming.style.opacity = "1";
+      incomingSlot.style.transition = "opacity 1.5s ease-in-out";
+      incomingSlot.style.opacity = "1";
       if (allowDrift) incoming.classList.add("drift");
 
-      activeBgSlot = nextSlot;
+      activeBgSlot = nextSlotIdx;
       currentPhotoUrl = item.url;
       currentPhotoMeta = item;
       updatePhotoLocation(item);
 
       cleanupTimer = setTimeout(() => {
-        if (activeBgSlot !== nextSlot) return;
-        if (outgoing) {
-          outgoing.style.transition = "none";
-          outgoing.style.opacity = "0";
-          outgoing.classList.remove("drift", "fit-contain");
+        if (activeBgSlot !== nextSlotIdx) return;
+        if (outgoingSlot) {
+          outgoingSlot.style.transition = "none";
+          outgoingSlot.style.opacity = "0";
+          outgoingSlot.classList.remove("is-portrait");
+        }
+        if (outgoingImg) {
+          outgoingImg.classList.remove("drift", "fit-contain");
         }
         decodedRef = null;
         preloadNextInBackground();
@@ -1642,7 +1711,7 @@ function crossfadeToItem(item, decodedRef) {
     if (backdropMode !== "earth") failedUrls.add(item.url);
   };
 
-  if (incoming.src === item.url && incoming.complete && incoming.naturalWidth >= 800) {
+  if (incoming.src === item.url && incoming.complete && isValidImageDims(incoming.naturalWidth, incoming.naturalHeight)) {
     incoming.onload = null;
     incoming.onerror = null;
     commitReveal();
@@ -1690,7 +1759,7 @@ function applyBackdropMode(nextMode, announce) {
   const changed = backdropMode !== valid.id;
   backdropMode = valid.id;
 
-  document.body.classList.remove("mode-landscapes", "mode-museum", "mode-earth", "mode-living");
+  document.body.classList.remove("mode-landscapes", "mode-museum", "mode-earth", "mode-living", "mode-photos");
   document.body.classList.add("mode-" + backdropMode);
 
   const lbl = document.getElementById("modeBtnLabel");
@@ -1704,8 +1773,45 @@ function applyBackdropMode(nextMode, announce) {
     preloadedImg = null;
     earthIdx = 0;
     restartShuffleTimer();
-    advanceWallpaper(false);
-    if (announce) showToast(valid.icon + " " + valid.title + " mode");
+    if (backdropMode === "photos" && personalPhotosPool.length === 0) {
+      if (announce) showToast("Loading Google Photos album…");
+      refreshPersonalPhotos(true);
+    } else {
+      advanceWallpaper(false);
+      if (announce) showToast(valid.icon + " " + valid.title + " mode");
+    }
+  }
+}
+
+async function refreshPersonalPhotos(advanceIfReady) {
+  if (!PHOTOS_FEED_URL || PHOTOS_FEED_URL.indexOf("https://") !== 0) return;
+  try {
+    const resp = await fetch(PHOTOS_FEED_URL, { cache: "no-store" });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (!data || !data.ok) return;
+    hasPersonalAlbum = Boolean(data.configured);
+    personalAlbumTitle = typeof data.albumTitle === "string" ? data.albumTitle : "";
+    const valid = Array.isArray(data.items)
+      ? data.items.filter((x) => x && typeof x.url === "string" && x.url.indexOf("https://") === 0)
+      : [];
+    personalPhotosPool = valid;
+    if (backdropMode === "photos") {
+      if (valid.length > 0) {
+        wallpaperDeck = shuffleArray(personalPhotosPool);
+        preloadedItem = null;
+        preloadedImg = null;
+        if (advanceIfReady || activeBgSlot === -1) {
+          advanceWallpaper(false);
+        } else {
+          preloadNextInBackground();
+        }
+      } else if (advanceIfReady) {
+        showToast("Add Google Photos link in iPhone Settings");
+      }
+    }
+  } catch {
+    // Offline — keep existing photos pool
   }
 }
 
@@ -1973,6 +2079,15 @@ async function refreshCloudPrefs(fromSync) {
         if (data.showPlanes !== showPlanes) {
           applyShowPlanes(data.showPlanes, !wasInitial && Boolean(fromSync));
         }
+      }
+    }
+    if (data && typeof data.hasPhotosAlbum === "boolean") {
+      const albumChanged = data.hasPhotosAlbum !== hasPersonalAlbum;
+      hasPersonalAlbum = data.hasPhotosAlbum;
+      if (hasPersonalAlbum && (albumChanged || personalPhotosPool.length === 0 || fromSync)) {
+        refreshPersonalPhotos(backdropMode === "photos");
+      } else if (!hasPersonalAlbum) {
+        personalPhotosPool = [];
       }
     }
   } catch {
@@ -2314,6 +2429,7 @@ function openModeModal() {
 
     const card = document.createElement("div");
     card.className = "mode-card" + (isAct ? " active" : "");
+    if (m.spanFull) card.style.gridColumn = "1 / -1";
     card.innerHTML =
       '<div class="mode-card-top">' +
         '<div class="mode-card-title"><span>' + m.icon + '</span><span>' + m.title + '</span></div>' +
@@ -2589,12 +2705,14 @@ restartShuffleTimer();
 restartPlanesTimer();
 resetAmbientTimer();
 refreshWallpaperFeed();
+refreshPersonalPhotos(false);
 refreshWeather();
 refreshPlanes();
 refreshCloudPrefs(false);
 lastWeatherFetchAt = Date.now();
 lastPrefsFetchAt = Date.now();
 setInterval(refreshWallpaperFeed, 6 * 60 * 60 * 1000);
+setInterval(() => refreshPersonalPhotos(false), 30 * 60 * 1000);
 setInterval(refreshWeather, 20 * 60 * 1000);
 </script>
 </body>
@@ -2609,12 +2727,13 @@ export const TV_HOME_VERSION = computeVersionHash(
     TV_HOME_UPDATED
 );
 
-export function renderTvHomeHtml(workerOrigin: string): string {
+export function renderTvHomeHtml(workerOrigin: string, photosToken = ""): string {
   const safeOrigin = workerOrigin.replace(/\/+$/, "");
   const feedUrl = safeOrigin ? `${safeOrigin}/wallpapers.json` : "";
   const weatherUrl = safeOrigin ? `${safeOrigin}/weather.json` : "";
   const prefsUrl = safeOrigin ? `${safeOrigin}/tv-prefs.json` : "";
   const planesUrl = safeOrigin ? `${safeOrigin}/planes.json` : "";
+  const photosUrl = safeOrigin && photosToken ? `${safeOrigin}/my-photos.json?k=${encodeURIComponent(photosToken)}` : "";
   return RAW_TV_HOME_HTML
     .replace(/__TV_HOME_VER__/g, () => TV_HOME_VERSION)
     .replace(/__TV_HOME_UPDATED__/g, () => TV_HOME_UPDATED)
@@ -2622,6 +2741,7 @@ export function renderTvHomeHtml(workerOrigin: string): string {
     .replace(/__WEATHER_URL__/g, () => weatherUrl)
     .replace(/__TV_PREFS_URL__/g, () => prefsUrl)
     .replace(/__PLANES_URL__/g, () => planesUrl)
+    .replace(/__PHOTOS_FEED_URL__/g, () => photosUrl)
     .replace(/__EMBEDDED_CURATED_JSON__/g, () => EMBEDDED_CURATED_JSON)
     .replace(/__EMBEDDED_MUSEUM_JSON__/g, () => EMBEDDED_MUSEUM_JSON)
     .replace(/__EMBEDDED_EARTH_JSON__/g, () => EMBEDDED_EARTH_JSON)
