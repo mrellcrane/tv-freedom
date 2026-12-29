@@ -113,9 +113,9 @@ This file records verified device details, network baseline info, settings chang
   - Switched `secure enabled_accessibility_services` to `com.tvfreedom.testapp/com.tvfreedom.testapp.RemoteAccessibilityService` (Projectivy remains installed as a fallback if ever needed; stock `com.google.android.apps.tv.launcherx` remains completely untouched).
 - **Verified:**
   - Boots directly into **TV Freedom** home screen (`mCurrentFocus = com.tvfreedom.testapp/.MainActivity`), auto-connects to Cloudflare (`● Cloud`) and LG TV (`● LG TV`), caches cloud apps + HDMI inputs, and intercepts physical Home button presses from other apps.
-- **Cloud-only future development (no MacBook required):**
+- **Cloud-only future development (no MacBook required — ACTIVE):**
   - Edit `cloud-remote/src/tv-home.ts` (TV home screen) or `cloud-remote/src/ui.ts` (iPhone remote) from any cloud Antigravity session and push to `main`.
-  - `.github/workflows/deploy-cloud-remote.yml` typechecks and automatically deploys to Cloudflare Workers once `CLOUDFLARE_API_TOKEN` is added to GitHub repo secrets (`Settings → Secrets and variables → Actions`).
+  - `.github/workflows/deploy-cloud-remote.yml` automatically typechecks and deploys `cloud-remote/` to Cloudflare Workers using GitHub Actions secrets `CLOUDFLARE_API_TOKEN` (scoped `tv-freedom-github-actions` token) and `CLOUDFLARE_ACCOUNT_ID` (both configured on `mrellcrane/tv-freedom`).
 - **How to undo Step 6 / Restore Projectivy or Stock Google TV:**
   - Inside **TV Freedom → Status & Setup**, tap **Pause Home Override** to temporarily return to stock Google TV, OR disable `TV Freedom` under `Settings → System → Accessibility → Services`.
   - To re-enable Projectivy instead: enable **Projectivy Launcher** under `Settings → System → Accessibility → Services`.
