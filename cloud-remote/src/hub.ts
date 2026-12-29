@@ -501,7 +501,7 @@ export class TvHub extends DurableObject<Env> {
       }
 
       if (typeof body.weatherCity === "string") {
-        next.weatherCity = body.weatherCity.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64);
+        next.weatherCity = body.weatherCity.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 120);
       }
 
       if (body.weatherUnit === "C" || body.weatherUnit === "F") {

@@ -555,16 +555,16 @@ export function renderAppHtml(authenticated: boolean): string {
       </div>
 
       <div class="setting-block">
-        <h3>TV Weather</h3>
-        <div class="small">Leave city blank to auto-detect your location.</div>
+        <h3>Home Location &amp; Weather</h3>
+        <div class="small">Used for Weather &amp; Flight Radar center (city, ZIP, or exact street address).</div>
         <div class="row">
-          <input id="weatherCityInput" type="text" placeholder="Auto-detect (or e.g. Seattle)" />
+          <input id="weatherCityInput" type="text" placeholder="Auto-detect (or street address)" />
           <select id="weatherUnitSelect" style="flex:0 0 82px;">
             <option value="F">°F</option>
             <option value="C">°C</option>
           </select>
         </div>
-        <button class="primary" style="height:40px;" onclick="saveWeatherConfig()">Save Weather</button>
+        <button class="primary" style="height:40px;" onclick="saveWeatherConfig()">Save Location &amp; Weather</button>
       </div>
 
       <div class="setting-block">

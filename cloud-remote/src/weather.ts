@@ -56,8 +56,41 @@ function describeWeatherCode(code: number, isDay: boolean): string {
 }
 
 async function geocodeCity(query: string): Promise<{ lat: number; lon: number; label: string } | null> {
-  const clean = query.trim().slice(0, 64);
+  const clean = query.trim().slice(0, 120);
   if (!clean) return null;
+
+  if (/^\d+\s+/.test(clean)) {
+    try {
+      const censusUrl =
+        `https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?address=${encodeURIComponent(clean)}` +
+        `&benchmark=Public_AR_Current&format=json`;
+      const resp = await fetch(censusUrl, {
+        headers: { "User-Agent": "TvFreedom/1.0" },
+        cf: { cacheTtl: 86400, cacheEverything: true },
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as {
+          result?: {
+            addressMatches?: Array<{
+              coordinates?: { x?: number; y?: number };
+              addressComponents?: { city?: string };
+            }>;
+          };
+        };
+        const m = data.result?.addressMatches?.[0];
+        if (m?.coordinates && typeof m.coordinates.y === "number" && typeof m.coordinates.x === "number") {
+          return {
+            lat: m.coordinates.y,
+            lon: m.coordinates.x,
+            label: m.addressComponents?.city || clean,
+          };
+        }
+      }
+    } catch {
+      // Fall back to Open-Meteo
+    }
+  }
+
   const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(clean)}&count=1&language=en&format=json`;
   const resp = await fetch(url, {
     headers: { "User-Agent": "TvFreedom/1.0" },

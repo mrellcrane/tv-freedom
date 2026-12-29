@@ -4,6 +4,9 @@
  * Uses free, zero-API-key community ADS-B feeds (opendata.adsb.fi with adsb.lol fallback)
  * plus adsbdb.com callsign-to-route resolution, using Cloudflare's automatic geo
  * coordinates (or optional saved weatherCity override).
+ *
+ * Computes exact relative North/East distance (dxMi, dyMi) from home so the TV
+ * can render a live mini radar scope showing home, nearby traffic, and flight direction.
  */
 
 export interface OverheadPlane {
@@ -18,7 +21,17 @@ export interface OverheadPlane {
   altFt: number;
   speedMph: number;
   distMi: number;
+  dxMi: number; // +East / -West miles from home
+  dyMi: number; // +North / -South miles from home
+  heading: number; // 0=North, 90=East, 180=South, 270=West
+}
+
+export interface RadarBlip {
+  dxMi: number;
+  dyMi: number;
   heading: number;
+  speedMph: number;
+  distMi: number;
 }
 
 export interface PlanesResult {
@@ -26,6 +39,7 @@ export interface PlanesResult {
   count: number;
   closest: OverheadPlane | null;
   nearby: OverheadPlane[];
+  blips: RadarBlip[];
   updatedAt: string;
 }
 
@@ -34,6 +48,8 @@ interface RawAircraft {
   r?: string;
   t?: string;
   desc?: string;
+  lat?: number;
+  lon?: number;
   alt_baro?: number | string;
   gs?: number;
   track?: number;
@@ -95,10 +111,62 @@ const ICAO_AIRLINES: Record<string, string> = {
   EJA: "NetJets",
 };
 
-function titleCaseAircraft(raw: string): string {
-  const s = raw.trim();
-  if (!s) return "";
-  // Normalize ALL-CAPS manufacturer prefixes cleanly (e.g. "BOEING 737-800" -> "Boeing 737-800")
+const ICAO_AIRCRAFT_TYPES: Record<string, string> = {
+  B737: "Boeing 737-700",
+  B738: "Boeing 737-800",
+  B739: "Boeing 737-900",
+  B38M: "Boeing 737 MAX 8",
+  B39M: "Boeing 737 MAX 9",
+  B752: "Boeing 757-200",
+  B753: "Boeing 757-300",
+  B763: "Boeing 767-300",
+  B764: "Boeing 767-400",
+  B772: "Boeing 777-200",
+  B77L: "Boeing 777-200LR",
+  B77W: "Boeing 777-300ER",
+  B788: "Boeing 787-8",
+  B789: "Boeing 787-9",
+  B78X: "Boeing 787-10",
+  B744: "Boeing 747-400",
+  B748: "Boeing 747-8",
+  A319: "Airbus A319",
+  A320: "Airbus A320",
+  A20N: "Airbus A320neo",
+  A321: "Airbus A321",
+  A21N: "Airbus A321neo",
+  A332: "Airbus A330-200",
+  A333: "Airbus A330-300",
+  A339: "Airbus A330-900",
+  A359: "Airbus A350-900",
+  A35K: "Airbus A350-1000",
+  A388: "Airbus A380",
+  BCS1: "Airbus A220-100",
+  BCS3: "Airbus A220-300",
+  E170: "Embraer E170",
+  E75L: "Embraer E175",
+  E75S: "Embraer E175",
+  E190: "Embraer E190",
+  E195: "Embraer E195",
+  CRJ2: "CRJ-200",
+  CRJ7: "CRJ-700",
+  CRJ9: "CRJ-900",
+  DH8D: "Dash 8-400",
+  C172: "Cessna 172",
+  C182: "Cessna 182",
+  C208: "Cessna Caravan",
+  PC12: "Pilatus PC-12",
+  SR22: "Cirrus SR22",
+  B190: "Beech 1900",
+  MD11: "MD-11",
+};
+
+function friendlyAircraftName(descRaw: string, typeRaw: string): string {
+  const code = typeRaw.trim().toUpperCase();
+  if (code && ICAO_AIRCRAFT_TYPES[code]) {
+    return ICAO_AIRCRAFT_TYPES[code];
+  }
+  const s = descRaw.trim();
+  if (!s) return code;
   return s
     .replace(/\bBOEING\b/gi, "Boeing")
     .replace(/\bAIRBUS\b/gi, "Airbus")
@@ -112,7 +180,7 @@ function titleCaseAircraft(raw: string): string {
     .replace(/\bCIRRUS\b/gi, "Cirrus")
     .replace(/\bBEECH\b/gi, "Beech")
     .replace(/\s+/g, " ")
-    .slice(0, 34);
+    .slice(0, 32);
 }
 
 function formatDisplayFlight(callsign: string, airlineName: string): string {
@@ -130,9 +198,53 @@ function formatDisplayFlight(callsign: string, airlineName: string): string {
   return cs;
 }
 
+function computeRelativeMiles(
+  homeLat: number,
+  homeLon: number,
+  planeLat: unknown,
+  planeLon: unknown
+): { dxMi: number; dyMi: number; distMi: number } | null {
+  const pLat = Number(planeLat);
+  const pLon = Number(planeLon);
+  if (!Number.isFinite(pLat) || !Number.isFinite(pLon)) return null;
+  const dyMi = (pLat - homeLat) * 69.0;
+  const dxMi = (pLon - homeLon) * 69.0 * Math.cos((homeLat * Math.PI) / 180);
+  const distMi = Math.hypot(dxMi, dyMi);
+  return {
+    dxMi: Math.round(dxMi * 100) / 100,
+    dyMi: Math.round(dyMi * 100) / 100,
+    distMi: Math.round(distMi * 10) / 10,
+  };
+}
+
 async function geocodeCityCoords(query: string): Promise<{ lat: number; lon: number } | null> {
-  const clean = query.trim().slice(0, 64);
+  const clean = query.trim().slice(0, 120);
   if (!clean) return null;
+
+  // If it looks like a street address (has leading street number + space), try US Census exact address geocoder first
+  if (/^\d+\s+/.test(clean)) {
+    try {
+      const censusUrl =
+        `https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?address=${encodeURIComponent(clean)}` +
+        `&benchmark=Public_AR_Current&format=json`;
+      const resp = await fetch(censusUrl, {
+        headers: { "User-Agent": "TvFreedom/1.0" },
+        cf: { cacheTtl: 86400, cacheEverything: true },
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as {
+          result?: { addressMatches?: Array<{ coordinates?: { x?: number; y?: number } }> };
+        };
+        const coords = data.result?.addressMatches?.[0]?.coordinates;
+        if (coords && typeof coords.y === "number" && typeof coords.x === "number") {
+          return { lat: coords.y, lon: coords.x };
+        }
+      }
+    } catch {
+      // Fall back to Open-Meteo geocoder
+    }
+  }
+
   const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(clean)}&count=1&language=en&format=json`;
   const resp = await fetch(url, {
     headers: { "User-Agent": "TvFreedom/1.0" },
@@ -161,7 +273,7 @@ async function fetchAdsbNearby(lat: number, lon: number, radiusNm: number): Prom
       const list = data.ac || data.aircraft;
       if (Array.isArray(list)) return list;
     } catch {
-      // Try next fallback ADS-B source
+      // Try fallback ADS-B source
     }
   }
   return [];
@@ -219,44 +331,50 @@ export async function getOverheadPlanes(request: Request, cityOverride: string):
     }
   }
   if (lat === null || lon === null) {
-    return { ok: false, count: 0, closest: null, nearby: [], updatedAt: nowIso };
+    return { ok: false, count: 0, closest: null, nearby: [], blips: [], updatedAt: nowIso };
   }
 
   const rLat = Math.round(lat * 100) / 100;
   const rLon = Math.round(lon * 100) / 100;
   const rawList = await fetchAdsbNearby(rLat, rLon, 12);
 
-  // Filter to airborne aircraft with valid numeric altitude & distance
+  // Filter to airborne aircraft with valid numeric altitude & coordinates
   const airborne = rawList
-    .filter((a) => {
-      if (!a || a.alt_baro === "ground") return false;
+    .map((a) => {
+      if (!a || a.alt_baro === "ground") return null;
       const alt = Number(a.alt_baro);
-      const dst = Number(a.dst);
-      if (!Number.isFinite(alt) || alt < 400) return false;
-      if (!Number.isFinite(dst) || dst > 12) return false;
+      if (!Number.isFinite(alt) || alt < 400) return null;
+      const rel = computeRelativeMiles(lat!, lon!, a.lat, a.lon);
+      if (!rel || rel.distMi > 14) return null;
       const cs = String(a.flight || a.r || "").trim();
-      return cs.length >= 3;
+      if (cs.length < 3) return null;
+      return { raw: a, rel };
     })
-    .sort((a, b) => Number(a.dst ?? 99) - Number(b.dst ?? 99));
+    .filter((x): x is { raw: RawAircraft; rel: { dxMi: number; dyMi: number; distMi: number } } => x !== null)
+    .sort((a, b) => a.rel.distMi - b.rel.distMi);
 
   if (airborne.length === 0) {
-    return { ok: true, count: 0, closest: null, nearby: [], updatedAt: nowIso };
+    return { ok: true, count: 0, closest: null, nearby: [], blips: [], updatedAt: nowIso };
   }
 
-  // Prefer closest commercial airline flight if one is within 2 nm of the absolute closest plane
-  const topCandidates = airborne.slice(0, 5);
-  const top3Raw = topCandidates.slice(0, 3);
+  const blips: RadarBlip[] = airborne.slice(0, 8).map((entry) => ({
+    dxMi: entry.rel.dxMi,
+    dyMi: entry.rel.dyMi,
+    heading: Number.isFinite(Number(entry.raw.track)) ? Math.round(Number(entry.raw.track)) : 0,
+    speedMph: Number.isFinite(Number(entry.raw.gs)) ? Math.round(Number(entry.raw.gs) * 1.15078) : 0,
+    distMi: entry.rel.distMi,
+  }));
 
+  const top3Raw = airborne.slice(0, 3);
   const enriched = await Promise.all(
-    top3Raw.map(async (a, idx): Promise<OverheadPlane> => {
+    top3Raw.map(async (entry, idx): Promise<OverheadPlane> => {
+      const a = entry.raw;
       const callsign = String(a.flight || a.r || "").trim().toUpperCase();
-      // Only perform route lookup for top 2 closest flights to stay ultra-fast
       const route = idx < 2 ? await lookupRoute(callsign) : null;
       const airline = route?.airline || "";
-      const aircraft = titleCaseAircraft(String(a.desc || a.t || ""));
+      const aircraft = friendlyAircraftName(String(a.desc || ""), String(a.t || ""));
       const altFt = Math.round(Number(a.alt_baro) / 100) * 100;
       const speedMph = Number.isFinite(Number(a.gs)) ? Math.round(Number(a.gs) * 1.15078) : 0;
-      const distMi = Math.round(Number(a.dst ?? 0) * 1.15078 * 10) / 10;
       const heading = Number.isFinite(Number(a.track)) ? Math.round(Number(a.track)) : 0;
 
       return {
@@ -270,7 +388,9 @@ export async function getOverheadPlanes(request: Request, cityOverride: string):
         destCity: route?.destCity || "",
         altFt,
         speedMph,
-        distMi,
+        distMi: entry.rel.distMi,
+        dxMi: entry.rel.dxMi,
+        dyMi: entry.rel.dyMi,
         heading,
       };
     })
@@ -292,6 +412,7 @@ export async function getOverheadPlanes(request: Request, cityOverride: string):
     count: airborne.length,
     closest,
     nearby: enriched,
+    blips,
     updatedAt: nowIso,
   };
 }

@@ -17,7 +17,7 @@ import { LIVE_EARTH_VIEWS, MOOD_LANDSCAPES, MUSEUM_ARTWORKS } from "./backdrops"
 import { CURATED_WALLPAPERS } from "./wallpapers";
 
 /** Update this timestamp whenever deploying a new TV Home UI (version hash updates automatically). */
-export const TV_HOME_UPDATED = "Dec 28, 6:26 PM";
+export const TV_HOME_UPDATED = "Dec 28, 6:31 PM";
 
 function computeVersionHash(str: string): string {
   let h = 2166136261;
@@ -710,26 +710,26 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       display: none;
     }
 
-    /* Live "Planes Overhead" floating top-center glass pill (visible in Home & Ambient) */
+    /* Live "Planes Overhead" floating top-center glass radar card (Home & Ambient) */
     .planes-pill {
       position: fixed;
-      top: 20px;
+      top: 18px;
       left: 50%;
       transform: translate3d(-50%, -8px, 0);
       z-index: 4;
       display: inline-flex;
       align-items: center;
-      gap: 10px;
-      padding: 7px 14px 7px 12px;
-      border-radius: 999px;
-      background: rgba(8, 13, 24, 0.56);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
+      gap: 12px;
+      padding: 7px 16px 7px 9px;
+      border-radius: 20px;
+      background: rgba(8, 13, 24, 0.62);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
       border: 1px solid rgba(255, 255, 255, 0.16);
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.54);
       opacity: 0;
       pointer-events: none;
-      max-width: 58vw;
+      max-width: 60vw;
       transition: opacity 0.55s ease, transform 0.55s cubic-bezier(0.22, 1, 0.36, 1), top 0.5s ease;
     }
     .planes-pill.visible {
@@ -737,41 +737,38 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       transform: translate3d(-50%, 0, 0);
     }
     body.ambient .planes-pill.visible {
-      opacity: 0.84;
+      opacity: 0.88;
     }
     body.mode-museum .planes-pill {
-      top: 32px;
+      top: 30px;
     }
     body.mode-museum.ambient .planes-pill {
-      top: 44px;
+      top: 42px;
     }
-    .plane-icon-wrap {
-      width: 24px;
-      height: 24px;
-      border-radius: 50%;
-      background: rgba(56, 189, 248, 0.16);
-      border: 1px solid rgba(56, 189, 248, 0.36);
+    .radar-wrap {
+      width: 60px;
+      height: 60px;
+      flex: 0 0 60px;
       display: flex;
       align-items: center;
       justify-content: center;
-      color: #7dd3fc;
-      flex: 0 0 auto;
     }
-    .plane-icon-svg {
-      width: 13px;
-      height: 13px;
-      transition: transform 0.6s ease;
+    .radar-svg {
+      width: 60px;
+      height: 60px;
+      display: block;
+      filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.5));
     }
     .plane-text {
       display: flex;
       flex-direction: column;
-      gap: 1px;
+      gap: 2px;
       min-width: 0;
     }
     .plane-main {
-      font-size: 12px;
+      font-size: 12.5px;
       font-weight: 700;
-      color: rgba(248, 250, 252, 0.96);
+      color: rgba(248, 250, 252, 0.97);
       letter-spacing: 0.01em;
       white-space: nowrap;
       overflow: hidden;
@@ -784,7 +781,15 @@ const RAW_TV_HOME_HTML = `<!doctype html>
     .plane-sub {
       font-size: 10.5px;
       font-weight: 500;
-      color: rgba(203, 213, 225, 0.80);
+      color: rgba(226, 232, 240, 0.86);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .plane-meta {
+      font-size: 9.5px;
+      font-weight: 500;
+      color: rgba(148, 163, 184, 0.85);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -1049,14 +1054,13 @@ const RAW_TV_HOME_HTML = `<!doctype html>
     </div>
   </div>
 
-  <!-- Live Planes Overhead Floating Pill -->
+  <!-- Live Planes Overhead Floating Radar Card -->
   <div id="planesPill" class="planes-pill">
-    <div class="plane-icon-wrap">
-      <svg id="planeIconSvg" class="plane-icon-svg" viewBox="0 0 24 24" fill="currentColor"><path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg>
-    </div>
+    <div id="radarWrap" class="radar-wrap"></div>
     <div class="plane-text">
       <div id="planeMain" class="plane-main"></div>
       <div id="planeSub" class="plane-sub"></div>
+      <div id="planeMeta" class="plane-meta"></div>
     </div>
   </div>
 
@@ -1734,23 +1738,141 @@ async function refreshWallpaperFeed() {
 let showPlanes = true;
 let lastCloudShowPlanes = null;
 let lastPlanesData = null;
+let planesFetchedAt = 0;
 let planesTimer = null;
+let planesAnimTimer = null;
 
 function escText(s) {
   return String(s || "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
 }
 
+function compassDirectionName(deg) {
+  const dirs = ["North", "NE", "East", "SE", "South", "SW", "West", "NW"];
+  const idx = Math.round((((Number(deg) || 0) % 360 + 360) % 360) / 45) % 8;
+  return dirs[idx];
+}
+
+function extrapolatePosition(dxMi, dyMi, heading, speedMph, dtSec) {
+  const spd = Number(speedMph) || 0;
+  if (spd <= 0 || dtSec <= 0) {
+    return {
+      dxMi: Number(dxMi) || 0,
+      dyMi: Number(dyMi) || 0,
+      distMi: Math.round(Math.hypot(Number(dxMi) || 0, Number(dyMi) || 0) * 10) / 10,
+    };
+  }
+  const rad = ((Number(heading) || 0) * Math.PI) / 180;
+  const movedMi = (spd / 3600) * dtSec;
+  const nx = (Number(dxMi) || 0) + Math.sin(rad) * movedMi;
+  const ny = (Number(dyMi) || 0) + Math.cos(rad) * movedMi;
+  return {
+    dxMi: nx,
+    dyMi: ny,
+    distMi: Math.round(Math.hypot(nx, ny) * 10) / 10,
+  };
+}
+
+function buildMiniRadarSvg(plane, blips, dtSec) {
+  const liveMain = extrapolatePosition(plane.dxMi, plane.dyMi, plane.heading, plane.speedMph, dtSec);
+  const dist = liveMain.distMi;
+  const rangeMi = dist <= 2.2 ? 3 : dist <= 5.2 ? 6 : 12;
+  const cx = 40;
+  const cy = 40;
+  const maxR = 31;
+  const scale = maxR / rangeMi;
+
+  function toXY(dxMi, dyMi) {
+    let x = cx + (Number(dxMi) || 0) * scale;
+    let y = cy - (Number(dyMi) || 0) * scale;
+    const vx = x - cx;
+    const vy = y - cy;
+    const d = Math.hypot(vx, vy);
+    if (d > maxR) {
+      x = cx + (vx / d) * maxR;
+      y = cy + (vy / d) * maxR;
+    }
+    return { x, y };
+  }
+
+  // Nearby secondary traffic blips (also dead-reckoned live!)
+  let blipsSvg = "";
+  (Array.isArray(blips) ? blips : []).forEach((b) => {
+    if (!b) return;
+    if (Math.abs((b.dxMi || 0) - (plane.dxMi || 0)) < 0.05 && Math.abs((b.dyMi || 0) - (plane.dyMi || 0)) < 0.05) {
+      return;
+    }
+    const lb = extrapolatePosition(b.dxMi, b.dyMi, b.heading, b.speedMph, dtSec);
+    const pos = toXY(lb.dxMi, lb.dyMi);
+    const rad = (((Number(b.heading) || 0) - 90) * Math.PI) / 180;
+    const tx = pos.x + Math.cos(rad) * 4.5;
+    const ty = pos.y + Math.sin(rad) * 4.5;
+    blipsSvg +=
+      '<line x1="' + pos.x.toFixed(1) + '" y1="' + pos.y.toFixed(1) + '" x2="' + tx.toFixed(1) + '" y2="' + ty.toFixed(1) + '" stroke="rgba(125,211,252,0.45)" stroke-width="1.1" stroke-linecap="round"/>' +
+      '<circle cx="' + pos.x.toFixed(1) + '" cy="' + pos.y.toFixed(1) + '" r="1.7" fill="rgba(186,230,253,0.65)"/>';
+  });
+
+  // Highlighted closest plane live position, trail behind, and forward heading vector + arrow
+  const pPos = toXY(liveMain.dxMi, liveMain.dyMi);
+  const hdg = Number(plane.heading) || 0;
+  const rad = ((hdg - 90) * Math.PI) / 180;
+  const ux = Math.cos(rad);
+  const uy = Math.sin(rad);
+
+  const trailX = pPos.x - ux * 12;
+  const trailY = pPos.y - uy * 12;
+  const tipX = pPos.x + ux * 16;
+  const tipY = pPos.y + uy * 16;
+  const wingAngle1 = rad + Math.PI * 0.78;
+  const wingAngle2 = rad - Math.PI * 0.78;
+  const w1x = tipX + Math.cos(wingAngle1) * 4.8;
+  const w1y = tipY + Math.sin(wingAngle1) * 4.8;
+  const w2x = tipX + Math.cos(wingAngle2) * 4.8;
+  const w2y = tipY + Math.sin(wingAngle2) * 4.8;
+
+  const svg =
+    '<svg class="radar-svg" viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg">' +
+      '<defs>' +
+        '<clipPath id="radarClip"><circle cx="40" cy="40" r="35"/></clipPath>' +
+      '</defs>' +
+      '<circle cx="40" cy="40" r="36" fill="rgba(4, 10, 22, 0.78)" stroke="rgba(125, 211, 252, 0.36)" stroke-width="1.2"/>' +
+      '<circle cx="40" cy="40" r="18" fill="none" stroke="rgba(148, 163, 184, 0.22)" stroke-width="0.9" stroke-dasharray="2 2.5"/>' +
+      '<line x1="40" y1="6" x2="40" y2="74" stroke="rgba(148, 163, 184, 0.16)" stroke-width="0.8"/>' +
+      '<line x1="6" y1="40" x2="74" y2="40" stroke="rgba(148, 163, 184, 0.16)" stroke-width="0.8"/>' +
+      '<text x="40" y="11.5" text-anchor="middle" fill="rgba(148, 163, 184, 0.78)" font-size="6.5" font-weight="700" font-family="system-ui,sans-serif">N</text>' +
+      '<g clip-path="url(#radarClip)">' +
+        blipsSvg +
+        '<circle cx="40" cy="40" r="7.5" fill="rgba(74, 222, 128, 0.18)"/>' +
+        '<path d="M36.3 40.3 L40 36.8 L43.7 40.3 L42.7 40.3 L42.7 43.4 L37.3 43.4 L37.3 40.3 Z" fill="#4ade80" stroke="#052e16" stroke-width="0.6"/>' +
+        '<line x1="' + trailX.toFixed(1) + '" y1="' + trailY.toFixed(1) + '" x2="' + pPos.x.toFixed(1) + '" y2="' + pPos.y.toFixed(1) + '" stroke="rgba(125,211,252,0.45)" stroke-width="1.3" stroke-dasharray="2 2" stroke-linecap="round"/>' +
+        '<line x1="' + pPos.x.toFixed(1) + '" y1="' + pPos.y.toFixed(1) + '" x2="' + tipX.toFixed(1) + '" y2="' + tipY.toFixed(1) + '" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round"/>' +
+        '<polyline points="' + w1x.toFixed(1) + ',' + w1y.toFixed(1) + ' ' + tipX.toFixed(1) + ',' + tipY.toFixed(1) + ' ' + w2x.toFixed(1) + ',' + w2y.toFixed(1) + '" fill="none" stroke="#7dd3fc" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>' +
+        '<g transform="translate(' + pPos.x.toFixed(1) + ',' + pPos.y.toFixed(1) + ') rotate(' + hdg + ') scale(0.48) translate(-12,-12)">' +
+          '<path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z" fill="#ffffff" stroke="#0c4a6e" stroke-width="0.9"/>' +
+        '</g>' +
+      '</g>' +
+    '</svg>';
+
+  return { svg, liveDistMi: liveMain.distMi, rangeMi };
+}
+
 function renderPlanes() {
   const pill = document.getElementById("planesPill");
+  const radarWrap = document.getElementById("radarWrap");
   const mainEl = document.getElementById("planeMain");
   const subEl = document.getElementById("planeSub");
-  const iconEl = document.getElementById("planeIconSvg");
+  const metaEl = document.getElementById("planeMeta");
   if (!pill || !mainEl || !subEl) return;
 
   const p = showPlanes && lastPlanesData && lastPlanesData.ok ? lastPlanesData.closest : null;
   if (!p) {
     pill.classList.remove("visible");
     return;
+  }
+
+  const dtSec = planesFetchedAt ? Math.max(0, Math.min(26, (Date.now() - planesFetchedAt) / 1000)) : 0;
+  const radar = buildMiniRadarSvg(p, lastPlanesData.blips, dtSec);
+  if (radarWrap) {
+    radarWrap.innerHTML = radar.svg;
   }
 
   const flight = escText(p.displayFlight || p.callsign || "Aircraft");
@@ -1765,15 +1887,17 @@ function renderPlanes() {
   const subParts = [];
   if (p.aircraft) subParts.push(p.aircraft);
   if (typeof p.altFt === "number" && p.altFt > 0) subParts.push(p.altFt.toLocaleString() + " ft");
-  if (typeof p.distMi === "number") {
-    const distStr = p.distMi < 1 ? p.distMi.toFixed(1) : String(p.distMi);
-    subParts.push(distStr + " mi away");
-  }
+  const distStr = radar.liveDistMi < 1 ? radar.liveDistMi.toFixed(1) : String(radar.liveDistMi);
+  subParts.push(distStr + " mi away");
   subEl.textContent = subParts.join(" · ");
 
-  if (iconEl && typeof p.heading === "number") {
-    iconEl.style.transform = "rotate(" + p.heading + "deg)";
+  if (metaEl) {
+    const mParts = ["Heading " + compassDirectionName(p.heading)];
+    if (typeof p.speedMph === "number" && p.speedMph > 0) mParts.push(p.speedMph + " mph");
+    mParts.push(radar.rangeMi + " mi map");
+    metaEl.textContent = mParts.join(" · ");
   }
+
   pill.classList.add("visible");
 }
 
@@ -1785,6 +1909,7 @@ async function refreshPlanes() {
     const data = await resp.json();
     if (data && typeof data.ok === "boolean") {
       lastPlanesData = data;
+      planesFetchedAt = Date.now();
       renderPlanes();
     }
   } catch {
@@ -1794,13 +1919,21 @@ async function refreshPlanes() {
 
 function restartPlanesTimer() {
   if (planesTimer) clearInterval(planesTimer);
+  if (planesAnimTimer) clearInterval(planesAnimTimer);
   if (document.hidden || !showPlanes) {
     planesTimer = null;
+    planesAnimTimer = null;
     return;
   }
   planesTimer = setInterval(() => {
     if (!document.hidden && showPlanes) refreshPlanes();
-  }, 25000);
+  }, 20000);
+  // Smooth live dead-reckoning glide across the radar map every 500ms between ADS-B refreshes
+  planesAnimTimer = setInterval(() => {
+    if (!document.hidden && showPlanes && lastPlanesData && lastPlanesData.ok && lastPlanesData.closest) {
+      renderPlanes();
+    }
+  }, 500);
 }
 
 function applyShowPlanes(nextOn, announce) {
@@ -1923,6 +2056,10 @@ document.addEventListener("visibilitychange", () => {
     if (planesTimer) {
       clearInterval(planesTimer);
       planesTimer = null;
+    }
+    if (planesAnimTimer) {
+      clearInterval(planesAnimTimer);
+      planesAnimTimer = null;
     }
     syncWeatherCanvas();
   } else {
