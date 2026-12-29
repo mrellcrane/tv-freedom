@@ -132,3 +132,11 @@ This file records verified device details, network baseline info, settings chang
   - Projectivy-style floating glass layout with 30-second zero-delay preloaded crossfades through 40 16:9 landscapes (**14 live Bing Daily** via `/wallpapers.json` + **26 curated Chromecast/Unsplash** landscapes).
   - Re-rotated `DEVICE_TOKEN` on Cloudflare + Onn cleanly during `v0.2.0` install.
 
+### APK `v0.2.1` Fix: Standby Auto-Wake & LG Power-State Tracking (Dec 29, 2026)
+- **Installed:** **TV Freedom `v0.2.1`** (`com.tvfreedom.testapp`, GitHub Actions run `52558289360`, commit `c1dd642`), re-rotated `DEVICE_TOKEN` and re-paired LG TV (`wss://10.0.0.88:3001`).
+- **Root cause fixed:** Leaving `setTurnScreenOn(true)` and `FLAG_KEEP_SCREEN_ON` permanently active on `MainActivity` (without `android:configChanges`) plus running stock-launcher interception without checking `PowerManager.isInteractive()` caused the Onn to wake itself ~15–20s after LG TV shutdown (when LG Quick Start+ drops HDMI) and turn the TV back on via HDMI-CEC.
+- **Verified fixes:**
+  - Turning the TV off via **either** the iPhone Power button or the physical LG remote now cleanly puts the Onn to sleep (`SYS EVENT: android.intent.action.SCREEN_OFF`, `isInteractive=false`) and keeps the LG TV off.
+  - `lg_power_off` disconnects the LG socket immediately, and the post-standby LG probe (6s + 22s after `ACTION_SCREEN_OFF`) cleanly detects physical-remote power-offs once LG Quick Start+ finishes shutting down (~22s), updating `lgRegistered=false` so the iPhone Power button stays accurate without breaking Switch 2 (`HDMI_1`) control.
+  - Cloud TV Home UI (`v-7e480743`, Google Photos Split View with live EXIF location/date stamp and bottom-left version tag) verified via live screenshot; iPhone **Home** button now also exits full-screen Frame Mode automatically.
+
