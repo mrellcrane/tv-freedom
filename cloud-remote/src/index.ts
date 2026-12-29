@@ -190,11 +190,15 @@ export default {
       );
     }
 
-    // TV display preferences (backdropMode + showPlanes synced from iPhone remote; zero sensitive data)
+    // TV display preferences & instant couch actions synced from iPhone remote (zero sensitive data)
     if (request.method === "GET" && path === "/tv-prefs.json") {
       let backdropMode = "landscapes";
       let showPlanes = true;
       let hasPhotosAlbum = false;
+      let slideshowPaused = false;
+      let tvActionSeq = 0;
+      let tvAction = "";
+      let sleepTimerEndsAt: number | null = null;
       try {
         const stub = env.TV_HUB.get(env.TV_HUB.idFromName("living-room"));
         const cfgResp = await stub.fetch("https://internal/weather-prefs");
@@ -203,16 +207,36 @@ export default {
             backdropMode?: string;
             showPlanes?: boolean;
             photosAlbumUrl?: string;
+            slideshowPaused?: boolean;
+            tvActionSeq?: number;
+            tvAction?: string;
+            sleepTimerEndsAt?: number | null;
           };
           if (prefs.backdropMode) backdropMode = prefs.backdropMode;
           if (typeof prefs.showPlanes === "boolean") showPlanes = prefs.showPlanes;
           hasPhotosAlbum = Boolean(prefs.photosAlbumUrl);
+          slideshowPaused = Boolean(prefs.slideshowPaused);
+          tvActionSeq = typeof prefs.tvActionSeq === "number" ? prefs.tvActionSeq : 0;
+          tvAction = typeof prefs.tvAction === "string" ? prefs.tvAction : "";
+          sleepTimerEndsAt =
+            typeof prefs.sleepTimerEndsAt === "number" && prefs.sleepTimerEndsAt > Date.now()
+              ? prefs.sleepTimerEndsAt
+              : null;
         }
       } catch {
         // use defaults
       }
       return Response.json(
-        { ok: true, backdropMode, showPlanes, hasPhotosAlbum },
+        {
+          ok: true,
+          backdropMode,
+          showPlanes,
+          hasPhotosAlbum,
+          slideshowPaused,
+          tvActionSeq,
+          tvAction,
+          sleepTimerEndsAt,
+        },
         {
           headers: {
             "Cache-Control": "no-store",

@@ -172,11 +172,32 @@ export function renderAppHtml(authenticated: boolean): string {
     .pill.bad .dot { background: var(--bad); }
 
     .icon-btn {
-      width: 38px;
+      min-width: 38px;
       height: 38px;
+      padding: 0 10px;
       border-radius: 12px;
-      font-size: 17px;
+      font-size: 16px;
       background: var(--surface);
+    }
+    .icon-btn.sleep-active {
+      background: rgba(99, 102, 241, 0.22);
+      border-color: #818cf8;
+      color: #e0e7ff;
+      font-size: 13px;
+      font-weight: 700;
+      padding: 0 11px;
+    }
+    .repeat-btn {
+      touch-action: none;
+      -webkit-touch-callout: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .repeat-btn.is-pressed {
+      transform: scale(0.94);
+      background: rgba(56, 189, 248, 0.22) !important;
+      border-color: var(--accent) !important;
+      color: #fff !important;
     }
 
     /* Power + Volume Bar */
@@ -248,16 +269,89 @@ export function renderAppHtml(authenticated: boolean): string {
       overflow: hidden;
     }
 
-    /* D-Pad */
+    /* Couch Frame & Display Bar */
+    .couch-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .couch-row {
+      display: grid;
+      grid-template-columns: 1.15fr 40px 40px 40px 1.45fr;
+      gap: 6px;
+    }
+    .couch-row button {
+      height: 40px;
+      border-radius: 12px;
+      font-size: 13px;
+      padding: 0 6px;
+      background: #141d31;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .couch-row button.active-pill {
+      background: rgba(56, 189, 248, 0.2);
+      border-color: var(--accent);
+      color: #e0f2fe;
+    }
+    .couch-modes {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding-top: 2px;
+    }
+    .couch-mode-chip {
+      flex: 1 0 calc(33.33% - 6px);
+      height: 36px;
+      border-radius: 11px;
+      font-size: 12px;
+      padding: 0 8px;
+      background: #0d1424;
+    }
+    .couch-mode-chip.active {
+      background: #0284c7;
+      border-color: #38bdf8;
+      color: #fff;
+    }
+
+    /* D-Pad & Touchpad */
     .dpad-wrap {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 28px;
-      padding: 16px;
+      padding: 14px 16px 16px;
       display: flex;
       flex-direction: column;
       align-items: center;
       gap: 14px;
+    }
+    .nav-mode-seg {
+      display: inline-grid;
+      grid-template-columns: 1fr 1fr;
+      background: #0b1120;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 3px;
+      width: 196px;
+    }
+    .nav-mode-seg button {
+      height: 30px;
+      border-radius: 9px;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .nav-mode-seg button.active {
+      background: var(--surface2);
+      color: var(--text);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
     }
     .dpad-ring {
       width: 236px;
@@ -281,15 +375,15 @@ export function renderAppHtml(authenticated: boolean): string {
       font-size: 22px;
       color: #cbd5e1;
     }
-    .dpad-dir:active { background: rgba(56, 189, 248, 0.18); color: #fff; }
+    .dpad-dir:active, .dpad-dir.is-pressed { background: rgba(56, 189, 248, 0.18); color: #fff; }
     .dpad-up { top: 6px; left: 50%; transform: translateX(-50%); }
-    .dpad-up:active { transform: translateX(-50%) scale(0.94); }
+    .dpad-up:active, .dpad-up.is-pressed { transform: translateX(-50%) scale(0.94); }
     .dpad-down { bottom: 6px; left: 50%; transform: translateX(-50%); }
-    .dpad-down:active { transform: translateX(-50%) scale(0.94); }
+    .dpad-down:active, .dpad-down.is-pressed { transform: translateX(-50%) scale(0.94); }
     .dpad-left { left: 6px; top: 50%; transform: translateY(-50%); width: 62px; height: 72px; }
-    .dpad-left:active { transform: translateY(-50%) scale(0.94); }
+    .dpad-left:active, .dpad-left.is-pressed { transform: translateY(-50%) scale(0.94); }
     .dpad-right { right: 6px; top: 50%; transform: translateY(-50%); width: 62px; height: 72px; }
-    .dpad-right:active { transform: translateY(-50%) scale(0.94); }
+    .dpad-right:active, .dpad-right.is-pressed { transform: translateY(-50%) scale(0.94); }
     .dpad-ok {
       width: 90px;
       height: 90px;
@@ -299,6 +393,64 @@ export function renderAppHtml(authenticated: boolean): string {
       font-size: 16px;
       font-weight: 700;
       box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    }
+    .touchpad {
+      width: 100%;
+      height: 236px;
+      border-radius: 24px;
+      background: radial-gradient(circle at center, #1b263d 0%, #0e1526 82%);
+      border: 1px solid #334155;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: inset 0 2px 18px rgba(0, 0, 0, 0.6);
+      touch-action: none;
+      -webkit-touch-callout: none;
+      user-select: none;
+      -webkit-user-select: none;
+      cursor: pointer;
+    }
+    .touchpad-hint {
+      font-size: 13px;
+      font-weight: 600;
+      color: rgba(148, 163, 184, 0.72);
+      pointer-events: none;
+      text-align: center;
+      letter-spacing: 0.01em;
+    }
+    .tp-edge {
+      position: absolute;
+      font-size: 16px;
+      color: rgba(148, 163, 184, 0.35);
+      pointer-events: none;
+      transition: color 0.12s ease, transform 0.12s ease, text-shadow 0.12s ease;
+    }
+    .tp-edge.flash {
+      color: #38bdf8;
+      text-shadow: 0 0 14px rgba(56, 189, 248, 0.9);
+      transform: scale(1.28);
+    }
+    .tp-up { top: 10px; left: 50%; margin-left: -8px; }
+    .tp-down { bottom: 10px; left: 50%; margin-left: -8px; }
+    .tp-left { left: 14px; top: 50%; margin-top: -10px; }
+    .tp-right { right: 14px; top: 50%; margin-top: -10px; }
+    .tp-ripple {
+      position: absolute;
+      width: 54px;
+      height: 54px;
+      margin-left: -27px;
+      margin-top: -27px;
+      border-radius: 50%;
+      background: rgba(56, 189, 248, 0.38);
+      border: 1px solid rgba(56, 189, 248, 0.75);
+      pointer-events: none;
+      animation: tpRipple 0.34s ease-out forwards;
+    }
+    @keyframes tpRipple {
+      0% { transform: scale(0.35); opacity: 0.95; }
+      100% { transform: scale(1.7); opacity: 0; }
     }
     .nav-row {
       width: 100%;
@@ -339,6 +491,37 @@ export function renderAppHtml(authenticated: boolean): string {
       font-size: 14px;
       flex: 0 0 auto;
     }
+    .color-swatch {
+      width: 34px !important;
+      min-width: 34px;
+      height: 34px;
+      padding: 2px !important;
+      border-radius: 10px !important;
+      background: #0b1120;
+      border: 1px solid var(--border);
+      cursor: pointer;
+      flex: 0 0 auto !important;
+    }
+    .color-swatch::-webkit-color-swatch-wrapper { padding: 0; }
+    .color-swatch::-webkit-color-swatch { border: none; border-radius: 7px; }
+    .app-meta { min-width: 0; flex: 1; }
+    .app-meta .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .app-actions { display: flex; gap: 4px; flex: 0 0 auto; align-items: center; }
+    .btn-xs {
+      height: 32px;
+      min-width: 32px;
+      padding: 0 8px;
+      font-size: 13px;
+      border-radius: 9px;
+      flex: 0 0 auto !important;
+    }
+    .btn-xs:disabled { opacity: 0.35; pointer-events: none; }
+    .sleep-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .sleep-grid button { height: 46px; font-size: 14px; }
     .shot-preview {
       width: 100%;
       border-radius: 12px;
@@ -443,20 +626,21 @@ export function renderAppHtml(authenticated: boolean): string {
           <span id="lgPill" class="pill"><span class="dot"></span>LG: …</span>
         </div>
         <div style="display:flex;gap:6px;">
+          <button id="sleepBtn" class="icon-btn" title="Sleep Timer" onclick="openSleepModal()">🌙</button>
           <button class="icon-btn" title="Refresh" onclick="refreshAll()">↻</button>
           <button class="icon-btn" title="Settings" onclick="openSettings()">⚙</button>
         </div>
       </div>
 
-      <!-- Smart Power + Volume -->
+      <!-- Smart Power + Volume (Hold Vol + / − to repeat) -->
       <div class="control-bar">
         <button id="powerBtn" class="power-toggle is-on" aria-label="Power" title="Toggle TV Power" onclick="togglePower()">⏻</button>
-        <button onclick="sendCmd('lg_volume_down')">Vol −</button>
+        <button class="repeat-btn" data-repeat-cmd="lg_volume_down" data-repeat-ms="210" aria-label="Volume Down">Vol −</button>
         <button id="muteBtn" onclick="toggleMute()">Mute</button>
-        <button onclick="sendCmd('lg_volume_up')">Vol +</button>
+        <button class="repeat-btn" data-repeat-cmd="lg_volume_up" data-repeat-ms="210" aria-label="Volume Up">Vol +</button>
       </div>
 
-      <!-- Dynamic HDMI Inputs -->
+      <!-- Dynamic HDMI Inputs (Smart Wake + Switch) -->
       <div>
         <div class="section-head" style="margin-bottom:6px;">
           <span class="section-title">HDMI Inputs</span>
@@ -467,7 +651,7 @@ export function renderAppHtml(authenticated: boolean): string {
         </div>
       </div>
 
-      <!-- App Shortcuts -->
+      <!-- Smart App Shortcuts -->
       <div>
         <div class="section-head" style="margin-bottom:6px;">
           <span class="section-title">Apps</span>
@@ -476,14 +660,45 @@ export function renderAppHtml(authenticated: boolean): string {
         <div id="appsGrid" class="apps-grid"></div>
       </div>
 
-      <!-- D-Pad + Nav + Playback -->
+      <!-- Couch Frame & Display Bar -->
+      <div class="couch-card">
+        <div class="couch-row">
+          <button title="Toggle Full-Screen Frame Mode" onclick="sendTvAction('frame_toggle')">🖼 Frame</button>
+          <button title="Previous Photo" aria-label="Previous Photo" onclick="sendTvAction('prev_photo')">⏮</button>
+          <button id="couchPauseBtn" title="Pause / Resume Slideshow" aria-label="Pause Slideshow" onclick="sendTvAction('pause_toggle')">⏸</button>
+          <button title="Next Photo" aria-label="Next Photo" onclick="sendTvAction('next_photo')">⏭</button>
+          <button id="couchModeBtn" title="Switch Display Mode" onclick="toggleCouchModes()">🏔 Mode ▾</button>
+        </div>
+        <div id="couchModesDrawer" class="couch-modes hidden">
+          <button class="couch-mode-chip" data-mode="landscapes" onclick="pickCouchMode('landscapes')">🏔 Landscapes</button>
+          <button class="couch-mode-chip" data-mode="museum" onclick="pickCouchMode('museum')">🖼 Museum</button>
+          <button class="couch-mode-chip" data-mode="earth" onclick="pickCouchMode('earth')">🌍 Earth</button>
+          <button class="couch-mode-chip" data-mode="living" onclick="pickCouchMode('living')">🌦 Sky</button>
+          <button class="couch-mode-chip" data-mode="photos" onclick="pickCouchMode('photos')">📸 Photos</button>
+        </div>
+      </div>
+
+      <!-- D-Pad / Swipe Touchpad + Nav + Playback -->
       <div class="dpad-wrap">
-        <div class="dpad-ring">
-          <button class="dpad-dir dpad-up" aria-label="Up" onclick="navKey('DPAD_UP')">▲</button>
-          <button class="dpad-dir dpad-left" aria-label="Left" onclick="navKey('DPAD_LEFT')">◀</button>
+        <div class="nav-mode-seg" role="tablist" aria-label="Navigation Mode">
+          <button id="navModeBtnDpad" class="active" onclick="setNavMode('dpad')">Buttons</button>
+          <button id="navModeBtnPad" onclick="setNavMode('touchpad')">Touchpad</button>
+        </div>
+
+        <div id="dpadRing" class="dpad-ring">
+          <button class="dpad-dir dpad-up repeat-btn" data-repeat-key="DPAD_UP" data-repeat-ms="165" aria-label="Up">▲</button>
+          <button class="dpad-dir dpad-left repeat-btn" data-repeat-key="DPAD_LEFT" data-repeat-ms="165" aria-label="Left">◀</button>
           <button class="dpad-ok" aria-label="OK" onclick="navKey('DPAD_CENTER')">OK</button>
-          <button class="dpad-dir dpad-right" aria-label="Right" onclick="navKey('DPAD_RIGHT')">▶</button>
-          <button class="dpad-dir dpad-down" aria-label="Down" onclick="navKey('DPAD_DOWN')">▼</button>
+          <button class="dpad-dir dpad-right repeat-btn" data-repeat-key="DPAD_RIGHT" data-repeat-ms="165" aria-label="Right">▶</button>
+          <button class="dpad-dir dpad-down repeat-btn" data-repeat-key="DPAD_DOWN" data-repeat-ms="165" aria-label="Down">▼</button>
+        </div>
+
+        <div id="touchpadSurface" class="touchpad hidden" aria-label="Swipe Touchpad">
+          <span id="tpEdgeUp" class="tp-edge tp-up">▲</span>
+          <span id="tpEdgeDown" class="tp-edge tp-down">▼</span>
+          <span id="tpEdgeLeft" class="tp-edge tp-left">◀</span>
+          <span id="tpEdgeRight" class="tp-edge tp-right">▶</span>
+          <div class="touchpad-hint">Swipe to navigate · Tap for OK</div>
         </div>
 
         <div class="nav-row">
@@ -494,8 +709,8 @@ export function renderAppHtml(authenticated: boolean): string {
 
         <div class="media-row">
           <button onclick="navKey('PREVIOUS')" aria-label="Previous">⏮</button>
-          <button onclick="navKey('REWIND')" aria-label="Rewind">⏪</button>
-          <button onclick="navKey('FAST_FORWARD')" aria-label="Fast Forward">⏩</button>
+          <button class="repeat-btn" data-repeat-key="REWIND" data-repeat-ms="220" aria-label="Rewind">⏪</button>
+          <button class="repeat-btn" data-repeat-key="FAST_FORWARD" data-repeat-ms="220" aria-label="Fast Forward">⏩</button>
           <button onclick="navKey('NEXT')" aria-label="Next">⏭</button>
         </div>
       </div>
@@ -507,6 +722,31 @@ export function renderAppHtml(authenticated: boolean): string {
         <button type="button" class="kbd-btn" title="Backspace" onclick="sendTvBackspace()">⌫</button>
         <button type="button" class="kbd-btn" title="Clear TV text box" onclick="sendTvClear()">✕</button>
       </form>
+    </div>
+  </div>
+
+  <!-- Sleep Timer Sheet -->
+  <div id="sleepModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeSleepModal()">
+    <div class="modal">
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <h2>🌙 Sleep Timer</h2>
+        <button class="btn-sm" onclick="closeSleepModal()">Done</button>
+      </div>
+      <div class="setting-block">
+        <div id="sleepStatusText" class="small">Turn off the LG TV automatically — runs in Cloudflare even if you lock your phone or close Safari.</div>
+        <div class="sleep-grid" style="margin-top:4px;">
+          <button onclick="setSleepTimer(15)">15 min</button>
+          <button onclick="setSleepTimer(30)">30 min</button>
+          <button onclick="setSleepTimer(45)">45 min</button>
+          <button onclick="setSleepTimer(60)">60 min</button>
+          <button onclick="setSleepTimer(90)">90 min</button>
+          <button onclick="setSleepTimer(120)">2 hr</button>
+        </div>
+        <div id="sleepActiveRow" class="row hidden" style="margin-top:6px;">
+          <button class="primary" style="height:42px;" onclick="extendSleepTimer(15)">+15 min</button>
+          <button class="power-off" style="height:42px;" onclick="setSleepTimer(0)">Cancel Timer</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -544,6 +784,7 @@ export function renderAppHtml(authenticated: boolean): string {
           <button class="btn-sm" onclick="loadInstalledApps()">Scan Onn</button>
         </div>
         <div class="row">
+          <input id="newAppColor" type="color" class="color-swatch" value="#0284c7" title="Accent color" />
           <input id="newAppName" type="text" placeholder="Display name (e.g. Plex)" />
           <input id="newAppPkg" type="text" placeholder="Package (e.g. com.plexapp.android)" />
         </div>
@@ -613,7 +854,9 @@ const STATE = {
   volume: null,
   installedApps: [],
   logs: [],
-  config: { apps: [], inputLabels: {}, onnInputId: "" },
+  config: { apps: [], inputLabels: {}, onnInputId: "", slideshowPaused: false },
+  sleepTimerEndsAt: null,
+  sleepTickTimer: null,
   ws: null,
   toastTimer: null,
 };
@@ -862,6 +1105,7 @@ function applyState(s) {
   if (Array.isArray(s.installedApps)) STATE.installedApps = s.installedApps;
   if (Array.isArray(s.logs)) STATE.logs = s.logs;
   if (s.config) STATE.config = s.config;
+  if ("sleepTimerEndsAt" in s) STATE.sleepTimerEndsAt = s.sleepTimerEndsAt || null;
   renderAll();
 }
 
@@ -966,6 +1210,8 @@ function renderAll() {
 
   renderInputs();
   renderApps();
+  renderCouchBar();
+  renderSleepTimer();
 
   const diag = document.getElementById("diagText");
   if (diag) {
@@ -985,6 +1231,38 @@ function getInputLabel(dev) {
   return custom || dev.label || dev.id;
 }
 
+async function smartSwitchInput(dev) {
+  const label = getInputLabel(dev);
+  const tvOff = !STATE.heartbeat?.lgRegistered;
+  showToast(tvOff ? ("Waking TV & switching to " + label + "…") : ("Switching to " + label + "…"));
+  const r = await sendCmd("smart_switch_input", { inputId: dev.id }, true);
+  if (!r.ok) {
+    showToast(r.error || "Input switch failed", true);
+  } else {
+    showToast(r.wokeTv ? ("TV on · " + label) : ("Switched to " + label));
+    setTimeout(() => refreshInputs(true, true), 1200);
+  }
+}
+
+async function smartLaunchApp(app) {
+  const hb = STATE.heartbeat;
+  const tvOff = !hb?.lgRegistered && hb?.isInteractive === false;
+  const onOtherInput = hb?.lgRegistered && hb?.isInteractive === false;
+  if (tvOff) {
+    showToast("Waking TV & opening " + app.name + "…");
+  } else if (onOtherInput) {
+    showToast("Switching to Onn & opening " + app.name + "…");
+  } else {
+    showToast("Opening " + app.name + "…");
+  }
+  const r = await sendCmd("smart_launch_app", { pkg: app.pkg }, true);
+  if (!r.ok) {
+    showToast(r.error || ("Failed to open " + app.name), true);
+  } else if (r.wokeTv || r.switchedInput) {
+    showToast("Opened " + app.name);
+  }
+}
+
 function renderInputs() {
   const row = document.getElementById("inputsRow");
   row.innerHTML = "";
@@ -999,7 +1277,7 @@ function renderInputs() {
       const b = document.createElement("button");
       b.className = "input-chip" + (dev.connected ? " active" : "");
       b.textContent = getInputLabel(dev);
-      b.onclick = () => sendCmd("lg_switch_input", { inputId: dev.id });
+      b.onclick = () => smartSwitchInput(dev);
       row.appendChild(b);
     });
   }
@@ -1018,8 +1296,318 @@ function renderApps() {
     b.textContent = app.name;
     b.style.background = app.color + "26";
     b.style.borderColor = app.color + "88";
-    b.onclick = () => sendCmd("launch_app", { pkg: app.pkg });
+    b.onclick = () => smartLaunchApp(app);
     grid.appendChild(b);
+  });
+}
+
+/* Couch Frame & Display Bar */
+const MODE_META = {
+  landscapes: { icon: "🏔", label: "Landscapes" },
+  museum: { icon: "🖼", label: "Museum" },
+  earth: { icon: "🌍", label: "Earth" },
+  living: { icon: "🌦", label: "Sky" },
+  photos: { icon: "📸", label: "Photos" },
+};
+
+function renderCouchBar() {
+  const curMode = STATE.config?.backdropMode || "landscapes";
+  const meta = MODE_META[curMode] || MODE_META.landscapes;
+  const modeBtn = document.getElementById("couchModeBtn");
+  if (modeBtn) modeBtn.textContent = meta.icon + " " + meta.label + " ▾";
+
+  const paused = Boolean(STATE.config?.slideshowPaused);
+  const pauseBtn = document.getElementById("couchPauseBtn");
+  if (pauseBtn) {
+    pauseBtn.textContent = paused ? "▶" : "⏸";
+    pauseBtn.classList.toggle("active-pill", paused);
+    pauseBtn.title = paused ? "Resume Slideshow" : "Pause Slideshow";
+  }
+
+  document.querySelectorAll("#couchModesDrawer .couch-mode-chip").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.mode === curMode);
+  });
+}
+
+function toggleCouchModes() {
+  const drawer = document.getElementById("couchModesDrawer");
+  if (drawer) drawer.classList.toggle("hidden");
+}
+
+async function pickCouchMode(mode) {
+  haptic();
+  await saveConfig({ backdropMode: mode });
+  const drawer = document.getElementById("couchModesDrawer");
+  if (drawer) drawer.classList.add("hidden");
+}
+
+async function sendTvAction(action) {
+  haptic();
+  try {
+    const r = await api("/api/tv-action", {
+      method: "POST",
+      body: JSON.stringify({ action }),
+    });
+    if (!r.ok) {
+      showToast(r.error || "Action failed", true);
+      return;
+    }
+    if (r.config) {
+      STATE.config = r.config;
+      renderCouchBar();
+    }
+    if (action === "frame_toggle") showToast("Toggled Frame Mode");
+    else if (action === "next_photo") showToast("Next photo");
+    else if (action === "prev_photo") showToast("Previous photo");
+    else if (action === "pause_toggle") showToast(r.slideshowPaused ? "Slideshow paused" : "Slideshow resumed");
+  } catch (err) {
+    showToast(err.message || String(err), true);
+  }
+}
+
+/* Cloudflare Sleep Timer */
+function formatRemaining(ms) {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  if (totalSec < 60) return totalSec + "s";
+  const mins = Math.ceil(totalSec / 60);
+  if (mins < 60) return mins + "m";
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m > 0 ? (h + "h " + m + "m") : (h + "h");
+}
+
+function renderSleepTimer() {
+  const btn = document.getElementById("sleepBtn");
+  const statusEl = document.getElementById("sleepStatusText");
+  const activeRow = document.getElementById("sleepActiveRow");
+  const endsAt = STATE.sleepTimerEndsAt;
+  const rem = typeof endsAt === "number" ? endsAt - Date.now() : 0;
+
+  clearTimeout(STATE.sleepTickTimer);
+  STATE.sleepTickTimer = null;
+
+  if (rem > 1000) {
+    const label = formatRemaining(rem);
+    if (btn) {
+      btn.className = "icon-btn sleep-active";
+      btn.textContent = "🌙 " + label;
+      btn.title = "Sleep Timer: " + label + " remaining";
+    }
+    if (statusEl) {
+      const endStr = new Date(endsAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      statusEl.textContent = "TV will turn off in " + label + " (at " + endStr + ") — runs in Cloudflare even if you lock your phone.";
+    }
+    if (activeRow) activeRow.classList.remove("hidden");
+    const nextTick = rem < 75000 ? 1000 : 15000;
+    STATE.sleepTickTimer = setTimeout(renderSleepTimer, nextTick);
+  } else {
+    STATE.sleepTimerEndsAt = null;
+    if (btn) {
+      btn.className = "icon-btn";
+      btn.textContent = "🌙";
+      btn.title = "Sleep Timer";
+    }
+    if (statusEl) {
+      statusEl.textContent = "Turn off the LG TV automatically — runs in Cloudflare even if you lock your phone or close Safari.";
+    }
+    if (activeRow) activeRow.classList.add("hidden");
+  }
+}
+
+function openSleepModal() {
+  renderSleepTimer();
+  document.getElementById("sleepModal").classList.remove("hidden");
+}
+
+function closeSleepModal() {
+  document.getElementById("sleepModal").classList.add("hidden");
+}
+
+async function setSleepTimer(minutes) {
+  haptic();
+  try {
+    const r = await api("/api/sleep-timer", {
+      method: "POST",
+      body: JSON.stringify({ minutes }),
+    });
+    if (!r.ok) {
+      showToast(r.error || "Sleep timer failed", true);
+      return;
+    }
+    STATE.sleepTimerEndsAt = r.sleepTimerEndsAt || null;
+    renderSleepTimer();
+    showToast(minutes > 0 ? ("Sleep timer set: " + minutes + "m") : "Sleep timer cancelled");
+    closeSleepModal();
+  } catch (err) {
+    showToast(err.message || String(err), true);
+  }
+}
+
+async function extendSleepTimer(addMinutes) {
+  haptic();
+  try {
+    const r = await api("/api/sleep-timer", {
+      method: "POST",
+      body: JSON.stringify({ addMinutes }),
+    });
+    if (!r.ok) {
+      showToast(r.error || "Extend failed", true);
+      return;
+    }
+    STATE.sleepTimerEndsAt = r.sleepTimerEndsAt || null;
+    renderSleepTimer();
+    showToast("Added +" + addMinutes + "m to sleep timer");
+  } catch (err) {
+    showToast(err.message || String(err), true);
+  }
+}
+
+/* Navigation Mode: Buttons vs Apple TV Swipe Touchpad */
+function setNavMode(mode) {
+  const isPad = mode === "touchpad";
+  try { localStorage.setItem("tvf_nav_mode", isPad ? "touchpad" : "dpad"); } catch {}
+  document.getElementById("dpadRing")?.classList.toggle("hidden", isPad);
+  document.getElementById("touchpadSurface")?.classList.toggle("hidden", !isPad);
+  document.getElementById("navModeBtnDpad")?.classList.toggle("active", !isPad);
+  document.getElementById("navModeBtnPad")?.classList.toggle("active", isPad);
+}
+
+function flashTouchpadEdge(dir) {
+  const map = {
+    DPAD_UP: "tpEdgeUp",
+    DPAD_DOWN: "tpEdgeDown",
+    DPAD_LEFT: "tpEdgeLeft",
+    DPAD_RIGHT: "tpEdgeRight",
+  };
+  const el = document.getElementById(map[dir]);
+  if (!el) return;
+  el.classList.add("flash");
+  clearTimeout(el._flashTimer);
+  el._flashTimer = setTimeout(() => el.classList.remove("flash"), 160);
+}
+
+function spawnTouchpadRipple(pad, clientX, clientY) {
+  const rect = pad.getBoundingClientRect();
+  const dot = document.createElement("div");
+  dot.className = "tp-ripple";
+  dot.style.left = (clientX - rect.left) + "px";
+  dot.style.top = (clientY - rect.top) + "px";
+  pad.appendChild(dot);
+  setTimeout(() => dot.remove(), 360);
+}
+
+function initTouchpad() {
+  const pad = document.getElementById("touchpadSurface");
+  if (!pad || pad.dataset.bound) return;
+  pad.dataset.bound = "1";
+
+  let activeId = null;
+  let anchorX = 0;
+  let anchorY = 0;
+  let startX = 0;
+  let startY = 0;
+  let startAt = 0;
+  let swiped = false;
+  const STEP_PX = 36;
+
+  pad.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    e.preventDefault();
+    activeId = e.pointerId;
+    anchorX = startX = e.clientX;
+    anchorY = startY = e.clientY;
+    startAt = Date.now();
+    swiped = false;
+    try { pad.setPointerCapture(e.pointerId); } catch {}
+  });
+
+  pad.addEventListener("pointermove", (e) => {
+    if (e.pointerId !== activeId) return;
+    const dx = e.clientX - anchorX;
+    const dy = e.clientY - anchorY;
+    if (Math.abs(dx) < STEP_PX && Math.abs(dy) < STEP_PX) return;
+    swiped = true;
+    let dir;
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      dir = dx > 0 ? "DPAD_RIGHT" : "DPAD_LEFT";
+    } else {
+      dir = dy > 0 ? "DPAD_DOWN" : "DPAD_UP";
+    }
+    anchorX = e.clientX;
+    anchorY = e.clientY;
+    flashTouchpadEdge(dir);
+    navKey(dir);
+  });
+
+  const finish = (e, cancelled) => {
+    if (e.pointerId !== activeId) return;
+    activeId = null;
+    try { pad.releasePointerCapture(e.pointerId); } catch {}
+    if (!cancelled && !swiped) {
+      const dist = Math.hypot(e.clientX - startX, e.clientY - startY);
+      if (dist < 16 && Date.now() - startAt < 350) {
+        spawnTouchpadRipple(pad, e.clientX, e.clientY);
+        navKey("DPAD_CENTER");
+      }
+    }
+  };
+
+  pad.addEventListener("pointerup", (e) => finish(e, false));
+  pad.addEventListener("pointercancel", (e) => finish(e, true));
+  pad.addEventListener("contextmenu", (e) => e.preventDefault());
+}
+
+/* Press-and-Hold Auto-Repeat (Volume, D-Pad, Rewind/Fast Forward) */
+function initHoldRepeat() {
+  document.querySelectorAll(".repeat-btn").forEach((btn) => {
+    if (btn.dataset.repeatBound) return;
+    btn.dataset.repeatBound = "1";
+    const key = btn.dataset.repeatKey || "";
+    const cmd = btn.dataset.repeatCmd || "";
+    const intervalMs = Math.max(120, Number(btn.dataset.repeatMs || 180));
+
+    let holdTimer = null;
+    let repTimer = null;
+    let activeId = null;
+    let inFlight = false;
+
+    const fireOnce = () => {
+      if (inFlight) return;
+      inFlight = true;
+      const p = key ? sendCmd("a11y_key", { key }, true) : sendCmd(cmd, {}, false);
+      Promise.resolve(p).finally(() => { inFlight = false; });
+    };
+
+    const stop = () => {
+      clearTimeout(holdTimer);
+      clearInterval(repTimer);
+      holdTimer = null;
+      repTimer = null;
+      activeId = null;
+      btn.classList.remove("is-pressed");
+    };
+
+    btn.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      e.preventDefault();
+      stop();
+      activeId = e.pointerId;
+      btn.classList.add("is-pressed");
+      try { btn.setPointerCapture(e.pointerId); } catch {}
+      fireOnce();
+      holdTimer = setTimeout(() => {
+        if (activeId === null) return;
+        repTimer = setInterval(() => {
+          if (activeId === null) { stop(); return; }
+          fireOnce();
+        }, intervalMs);
+      }, 360);
+    });
+
+    btn.addEventListener("pointerup", stop);
+    btn.addEventListener("pointercancel", stop);
+    btn.addEventListener("lostpointercapture", stop);
+    btn.addEventListener("contextmenu", (e) => e.preventDefault());
   });
 }
 
@@ -1040,15 +1628,52 @@ function closeSettings() {
 function renderSettings() {
   const list = document.getElementById("settingsAppsList");
   list.innerHTML = "";
-  (STATE.config.apps || []).forEach((app, idx) => {
+  const apps = STATE.config.apps || [];
+  apps.forEach((app, idx) => {
     const row = document.createElement("div");
     row.className = "list-item";
-    row.innerHTML = '<div><strong>' + escapeHtml(app.name) + '</strong><div class="small">' + escapeHtml(app.pkg) + '</div></div>';
+
+    const swatch = document.createElement("input");
+    swatch.type = "color";
+    swatch.className = "color-swatch";
+    swatch.value = /^#[0-9a-fA-F]{6}$/.test(app.color || "") ? app.color : "#0284c7";
+    swatch.title = "Change accent color";
+    swatch.onchange = () => updateAppColor(idx, swatch.value);
+
+    const meta = document.createElement("div");
+    meta.className = "app-meta";
+    meta.innerHTML = '<strong>' + escapeHtml(app.name) + '</strong><div class="small">' + escapeHtml(app.pkg) + '</div>';
+
+    const actions = document.createElement("div");
+    actions.className = "app-actions";
+
+    const up = document.createElement("button");
+    up.className = "btn-xs";
+    up.textContent = "↑";
+    up.title = "Move up";
+    up.disabled = idx === 0;
+    up.onclick = () => moveAppShortcut(idx, -1);
+
+    const down = document.createElement("button");
+    down.className = "btn-xs";
+    down.textContent = "↓";
+    down.title = "Move down";
+    down.disabled = idx === apps.length - 1;
+    down.onclick = () => moveAppShortcut(idx, 1);
+
     const del = document.createElement("button");
-    del.className = "btn-sm power-off";
-    del.textContent = "Remove";
+    del.className = "btn-xs power-off";
+    del.textContent = "✕";
+    del.title = "Remove app";
     del.onclick = () => removeAppShortcut(idx);
-    row.appendChild(del);
+
+    actions.appendChild(up);
+    actions.appendChild(down);
+    actions.appendChild(del);
+
+    row.appendChild(swatch);
+    row.appendChild(meta);
+    row.appendChild(actions);
     list.appendChild(row);
   });
 
@@ -1136,16 +1761,37 @@ async function saveConfig(partial) {
 async function addAppShortcut() {
   const name = document.getElementById("newAppName").value.trim();
   const pkg = document.getElementById("newAppPkg").value.trim();
+  const pickedColor = document.getElementById("newAppColor")?.value || "";
   if (!name || !pkg) {
     showToast("Enter app name & package", true);
     return;
   }
   const palette = ["#0284c7", "#7c3aed", "#dc2626", "#16a34a", "#d97706", "#db2777"];
-  const color = palette[(STATE.config.apps.length) % palette.length];
+  const color = /^#[0-9a-fA-F]{6}$/.test(pickedColor)
+    ? pickedColor
+    : palette[(STATE.config.apps.length) % palette.length];
   const nextApps = [...(STATE.config.apps || []), { id: pkg, name, pkg, color }];
   await saveConfig({ apps: nextApps });
   document.getElementById("newAppName").value = "";
   document.getElementById("newAppPkg").value = "";
+  const colorEl = document.getElementById("newAppColor");
+  if (colorEl) colorEl.value = palette[(nextApps.length) % palette.length];
+}
+
+async function moveAppShortcut(idx, delta) {
+  const apps = [...(STATE.config.apps || [])];
+  const target = idx + delta;
+  if (target < 0 || target >= apps.length) return;
+  const tmp = apps[idx];
+  apps[idx] = apps[target];
+  apps[target] = tmp;
+  await saveConfig({ apps });
+}
+
+async function updateAppColor(idx, color) {
+  if (!/^#[0-9a-fA-F]{6}$/.test(color)) return;
+  const apps = (STATE.config.apps || []).map((a, i) => (i === idx ? { ...a, color } : a));
+  await saveConfig({ apps });
 }
 
 async function removeAppShortcut(idx) {
@@ -1244,6 +1890,9 @@ function connectLiveWs() {
       } else if (msg.type === "config") {
         STATE.config = msg.config;
         renderAll();
+      } else if (msg.type === "sleepTimer") {
+        STATE.sleepTimerEndsAt = msg.sleepTimerEndsAt || null;
+        renderSleepTimer();
       }
     } catch {}
   };
@@ -1253,6 +1902,11 @@ function connectLiveWs() {
 }
 
 function bootRemote() {
+  let savedNav = "dpad";
+  try { savedNav = localStorage.getItem("tvf_nav_mode") || "dpad"; } catch {}
+  setNavMode(savedNav);
+  initTouchpad();
+  initHoldRepeat();
   refreshAll(true);
   connectLiveWs();
 }

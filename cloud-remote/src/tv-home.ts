@@ -16,7 +16,7 @@ import { LIVE_EARTH_VIEWS, MOOD_LANDSCAPES, MUSEUM_ARTWORKS } from "./backdrops"
 import { CURATED_WALLPAPERS } from "./wallpapers";
 
 /** Update this timestamp whenever deploying a new TV Home UI (version hash updates automatically). */
-export const TV_HOME_UPDATED = "Dec 29, 8:55 AM";
+export const TV_HOME_UPDATED = "Dec 29, 12:45 PM";
 
 function computeVersionHash(str: string): string {
   let h = 2166136261;
@@ -1614,6 +1614,11 @@ let personalAlbumTitle = "";
 let hasPersonalAlbum = false;
 let bingLoadedCount = 0;
 let lastWeatherData = null;
+let slideshowPaused = false;
+let lastCloudSlideshowPaused = null;
+let lastHandledTvActionSeq = null;
+let photoHistory = [];
+let photoHistoryIdx = -1;
 
 // Cache of resolved EXIF GPS place names keyed by photo base URL
 const photoPlaceCache = {};
@@ -2219,43 +2224,79 @@ function crossfadeToItem(item, decodedRef) {
   }
 }
 
+function recordPhotoInHistory(item) {
+  if (!item || !item.url) return;
+  if (photoHistoryIdx >= 0 && photoHistoryIdx < photoHistory.length - 1) {
+    photoHistory = photoHistory.slice(0, photoHistoryIdx + 1);
+  }
+  const last = photoHistory[photoHistory.length - 1];
+  if (!last || last.url !== item.url) {
+    photoHistory.push(item);
+    if (photoHistory.length > 30) photoHistory.shift();
+  }
+  photoHistoryIdx = photoHistory.length - 1;
+}
+
+function showPhotoToast(item) {
+  if (!item) return;
+  const place = item.base && photoPlaceCache[item.base];
+  const msg = place || item.dateLabel || item.location;
+  if (msg) showToast(msg);
+}
+
+function previousWallpaper() {
+  restartShuffleTimer();
+  if (photoHistoryIdx > 0 && photoHistory[photoHistoryIdx - 1]) {
+    photoHistoryIdx -= 1;
+    const prev = photoHistory[photoHistoryIdx];
+    crossfadeToItem(prev, null);
+    showPhotoToast(prev);
+  } else {
+    showToast("Already at first photo");
+  }
+}
+
 async function advanceWallpaper(manual) {
   if (manual) restartShuffleTimer();
+
+  // If user stepped backward in history, step forward cleanly before pulling a new photo
+  if (photoHistoryIdx >= 0 && photoHistoryIdx < photoHistory.length - 1) {
+    photoHistoryIdx += 1;
+    const nextHist = photoHistory[photoHistoryIdx];
+    crossfadeToItem(nextHist, null);
+    if (manual) showPhotoToast(nextHist);
+    return;
+  }
 
   if (preloadedItem && preloadedImg) {
     const item = preloadedItem;
     const ref = preloadedImg;
     preloadedItem = null;
     preloadedImg = null;
+    recordPhotoInHistory(item);
     crossfadeToItem(item, ref);
-    if (manual) {
-      const place = item.base && photoPlaceCache[item.base];
-      const msg = place || item.dateLabel || item.location;
-      if (msg) showToast(msg);
-    }
+    if (manual) showPhotoToast(item);
     return;
   }
 
   if (manual) showToast("Loading…");
   const res = await fetchValidNextPhoto(5);
   if (res) {
+    recordPhotoInHistory(res.item);
     crossfadeToItem(res.item, res.img);
-    if (manual) {
-      const msg = res.item.dateLabel || res.item.location;
-      if (msg) showToast(msg);
-    }
+    if (manual) showPhotoToast(res.item);
   }
 }
 
 function restartShuffleTimer() {
   if (shuffleTimer) clearInterval(shuffleTimer);
-  if (document.hidden) {
+  if (document.hidden || slideshowPaused) {
     shuffleTimer = null;
     return;
   }
   const interval = backdropMode === "earth" ? EARTH_SHUFFLE_MS : SHUFFLE_MS;
   shuffleTimer = setInterval(() => {
-    if (!document.hidden) advanceWallpaper(false);
+    if (!document.hidden && !slideshowPaused) advanceWallpaper(false);
   }, interval);
 }
 
@@ -2287,6 +2328,8 @@ function applyBackdropMode(nextMode, announce) {
 
   if (changed) {
     wallpaperDeck = [];
+    photoHistory = [];
+    photoHistoryIdx = -1;
     preloadedItem = null;
     preloadedImg = null;
     earthIdx = 0;
@@ -2600,10 +2643,47 @@ async function refreshCloudPrefs(fromSync) {
     if (data && typeof data.hasPhotosAlbum === "boolean") {
       const albumChanged = data.hasPhotosAlbum !== hasPersonalAlbum;
       hasPersonalAlbum = data.hasPhotosAlbum;
-      if (hasPersonalAlbum && (albumChanged || personalPhotosPool.length === 0 || fromSync)) {
+      if (hasPersonalAlbum && (albumChanged || personalPhotosPool.length === 0)) {
         refreshPersonalPhotos(backdropMode === "photos");
       } else if (!hasPersonalAlbum) {
         personalPhotosPool = [];
+      }
+    }
+    if (data && typeof data.slideshowPaused === "boolean") {
+      if (lastCloudSlideshowPaused === null || data.slideshowPaused !== lastCloudSlideshowPaused) {
+        const wasInitial = lastCloudSlideshowPaused === null;
+        lastCloudSlideshowPaused = data.slideshowPaused;
+        if (data.slideshowPaused !== slideshowPaused) {
+          slideshowPaused = data.slideshowPaused;
+          restartShuffleTimer();
+          if (!wasInitial && fromSync) {
+            showToast(slideshowPaused ? "⏸ Slideshow paused" : "▶ Slideshow resumed");
+          }
+        }
+      }
+    }
+    if (data && typeof data.tvActionSeq === "number") {
+      const seq = data.tvActionSeq;
+      if (lastHandledTvActionSeq === null) {
+        lastHandledTvActionSeq = seq;
+      } else if (seq > lastHandledTvActionSeq) {
+        lastHandledTvActionSeq = seq;
+        const act = typeof data.tvAction === "string" ? data.tvAction : "";
+        if (act === "next_photo") {
+          advanceWallpaper(true);
+        } else if (act === "prev_photo") {
+          previousWallpaper();
+        } else if (act === "frame_toggle") {
+          if (modalOpen) closeModal();
+          setAmbientMode(!ambientMode);
+          if (!ambientMode) showToast("Frame Mode OFF");
+        } else if (act === "frame_on") {
+          if (modalOpen) closeModal();
+          setAmbientMode(true);
+        } else if (act === "frame_off") {
+          setAmbientMode(false);
+          showToast("Frame Mode OFF");
+        }
       }
     }
   } catch {
@@ -3284,6 +3364,7 @@ window.addEventListener("keydown", (e) => {
 let lastCloudConnected = false;
 let lastWeatherFetchAt = 0;
 let lastPrefsFetchAt = 0;
+let trailingPrefsTimer = null;
 let selfReloadRequested = false;
 window.onTvFreedomState = function (next) {
   if (!next || typeof next !== "object") return;
@@ -3307,9 +3388,20 @@ window.onTvFreedomState = function (next) {
     if (!currentPhotoUrl) advanceWallpaper(false);
   }
   const now = Date.now();
-  if (lastCloudConnected && now - lastPrefsFetchAt > 1500) {
-    lastPrefsFetchAt = now;
-    refreshCloudPrefs(true);
+  if (lastCloudConnected) {
+    const elapsed = now - lastPrefsFetchAt;
+    if (elapsed > 150) {
+      lastPrefsFetchAt = now;
+      clearTimeout(trailingPrefsTimer);
+      trailingPrefsTimer = null;
+      refreshCloudPrefs(true);
+    } else if (!trailingPrefsTimer) {
+      trailingPrefsTimer = setTimeout(() => {
+        trailingPrefsTimer = null;
+        lastPrefsFetchAt = Date.now();
+        refreshCloudPrefs(true);
+      }, 180);
+    }
   }
   if (lastCloudConnected && now - lastWeatherFetchAt > 15000) {
     lastWeatherFetchAt = now;

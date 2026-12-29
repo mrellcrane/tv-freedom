@@ -24,6 +24,7 @@ export interface RemoteConfig {
   backdropMode: BackdropMode;
   showPlanes: boolean;
   photosAlbumUrl: string;
+  slideshowPaused: boolean;
 }
 
 export interface Env {
@@ -46,11 +47,13 @@ const ALLOWED_COMMANDS = new Set([
   "configure_lg",
   "a11y_key",
   "launch_app",
+  "smart_launch_app",
   "list_apps",
   "smart_home",
   "lg_connect",
   "lg_list_inputs",
   "lg_switch_input",
+  "smart_switch_input",
   "lg_volume_up",
   "lg_volume_down",
   "lg_get_volume",
@@ -65,6 +68,15 @@ const ALLOWED_COMMANDS = new Set([
   "text_backspace",
   "text_clear",
   "take_screenshot",
+]);
+
+const ALLOWED_TV_ACTIONS = new Set([
+  "next_photo",
+  "prev_photo",
+  "frame_toggle",
+  "frame_on",
+  "frame_off",
+  "pause_toggle",
 ]);
 
 const ALLOWED_KEYS = new Set([
@@ -278,7 +290,166 @@ export class TvHub extends DurableObject<Env> {
       backdropMode,
       showPlanes: typeof stored?.showPlanes === "boolean" ? stored.showPlanes : true,
       photosAlbumUrl: typeof stored?.photosAlbumUrl === "string" ? stored.photosAlbumUrl : "",
+      slideshowPaused: Boolean(stored?.slideshowPaused),
     };
+  }
+
+  private async getActiveSleepTimerEndsAt(): Promise<number | null> {
+    const endsAt = await this.ctx.storage.get<number>("sleepTimerEndsAt");
+    if (typeof endsAt === "number" && endsAt > Date.now()) {
+      return endsAt;
+    }
+    if (typeof endsAt === "number") {
+      await this.ctx.storage.delete("sleepTimerEndsAt");
+    }
+    return null;
+  }
+
+  private async cancelSleepTimerQuietly(): Promise<void> {
+    const existing = await this.ctx.storage.get<number>("sleepTimerEndsAt");
+    if (typeof existing === "number") {
+      await this.ctx.storage.delete("sleepTimerEndsAt");
+      try {
+        await this.ctx.storage.deleteAlarm();
+      } catch {
+        // ignore
+      }
+      this.broadcastUi({ type: "sleepTimer", sleepTimerEndsAt: null });
+    }
+  }
+
+  async alarm(): Promise<void> {
+    const endsAt = await this.ctx.storage.get<number>("sleepTimerEndsAt");
+    if (typeof endsAt !== "number") return;
+    const now = Date.now();
+    if (endsAt > now + 2000) {
+      await this.ctx.storage.setAlarm(endsAt);
+      return;
+    }
+    await this.ctx.storage.delete("sleepTimerEndsAt");
+    this.broadcastUi({ type: "sleepTimer", sleepTimerEndsAt: null });
+    await this.appendCloudLog("Sleep timer expired — turning TV off");
+    const res = await this.sendOnnCommand("lg_power_off", {});
+    if (!res.ok) {
+      await this.appendCloudLog(`Sleep timer power-off note: ${String(res.error || "TV may already be off")}`);
+    }
+  }
+
+  private resolveOnnInputId(
+    cfg: RemoteConfig,
+    inputs: unknown[] | undefined
+  ): { onnInputId: string; isOnnActive: boolean | null } {
+    let onnId = cfg.onnInputId || "";
+    const list = Array.isArray(inputs) ? (inputs as Array<Record<string, unknown>>) : [];
+    if (!onnId) {
+      for (const dev of list) {
+        const id = typeof dev?.id === "string" ? dev.id : "";
+        const label = typeof dev?.label === "string" ? dev.label.toLowerCase() : "";
+        let match = label.includes("onn");
+        if (!match && Array.isArray(dev?.subList)) {
+          for (const sub of dev.subList as Array<Record<string, unknown>>) {
+            const brand = typeof sub?.brandName === "string" ? sub.brandName.toLowerCase() : "";
+            const osd = typeof sub?.osdName === "string" ? sub.osdName.toLowerCase() : "";
+            if (brand.includes("onn") || osd.includes("onn") || osd === "living room") {
+              match = true;
+              break;
+            }
+          }
+        }
+        if (match && id) {
+          onnId = id;
+          break;
+        }
+      }
+    }
+    let isOnnActive: boolean | null = null;
+    if (onnId && list.length > 0) {
+      const found = list.find((d) => d && d.id === onnId);
+      if (found && typeof found.connected === "boolean") {
+        isOnnActive = found.connected;
+      }
+    }
+    return { onnInputId: onnId, isOnnActive };
+  }
+
+  private delay(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  private async handleSmartLaunchApp(pkg: string): Promise<Record<string, unknown>> {
+    const t0 = Date.now();
+    const [cfg, hb, inputs] = await Promise.all([
+      this.loadConfig(),
+      this.ctx.storage.get<Record<string, unknown>>("lastHeartbeat"),
+      this.ctx.storage.get<unknown[]>("lastInputs"),
+    ]);
+
+    const lgRegistered = Boolean(hb?.lgRegistered);
+    const isInteractive = hb?.isInteractive !== false;
+    const { onnInputId, isOnnActive } = this.resolveOnnInputId(cfg, inputs);
+
+    let wokeTv = false;
+    let switchedInput = false;
+
+    if (!lgRegistered && !isInteractive) {
+      // TV is off: wake Onn + LG TV via HDMI-CEC One Touch Play, then launch app
+      const w = await this.sendOnnCommand("wake_all", {});
+      if (!w.ok) return w;
+      wokeTv = true;
+      await this.delay(1100);
+    } else if (lgRegistered && (!isInteractive || isOnnActive === false)) {
+      // TV is on another HDMI input (e.g. Switch 2): switch LG back to Onn + wake Onn
+      if (onnInputId) {
+        const sw = await this.sendOnnCommand("lg_switch_input", { inputId: onnInputId });
+        if (sw.ok) switchedInput = true;
+      }
+      if (!isInteractive) {
+        await this.sendOnnCommand("wake_screen", {});
+        wokeTv = true;
+      }
+      await this.delay(650);
+    }
+
+    const launchRes = await this.sendOnnCommand("launch_app", { pkg });
+    return {
+      ...launchRes,
+      wokeTv,
+      switchedInput,
+      rttMs: Date.now() - t0,
+    };
+  }
+
+  private async handleSmartSwitchInput(inputId: string): Promise<Record<string, unknown>> {
+    const t0 = Date.now();
+    const hb = await this.ctx.storage.get<Record<string, unknown>>("lastHeartbeat");
+    if (hb?.lgRegistered === true) {
+      return this.sendOnnCommand("lg_switch_input", { inputId });
+    }
+
+    // TV is asleep/off: wake TV via Onn CEC, wait for LG SSAP to register, then switch input
+    const w = await this.sendOnnCommand("wake_all", {});
+    if (!w.ok) return w;
+
+    let lgReady = false;
+    for (let i = 0; i < 12; i++) {
+      await this.delay(650);
+      const curHb = await this.ctx.storage.get<Record<string, unknown>>("lastHeartbeat");
+      if (curHb?.lgRegistered === true) {
+        lgReady = true;
+        break;
+      }
+      if (i === 5 && curHb?.lgState !== "connecting" && curHb?.lgState !== "registering") {
+        await this.sendOnnCommand("lg_connect", {});
+      }
+    }
+
+    if (!lgReady) {
+      await this.sendOnnCommand("lg_connect", {});
+      await this.delay(1000);
+    }
+
+    const sw = await this.sendOnnCommand("lg_switch_input", { inputId });
+    return { ...sw, wokeTv: true, rttMs: Date.now() - t0 };
   }
 
   private getOnnSocket(): WebSocket | null {
@@ -299,7 +470,7 @@ export class TvHub extends DurableObject<Env> {
 
   private async buildState(): Promise<Record<string, unknown>> {
     const onnWs = this.getOnnSocket();
-    const [config, heartbeat, heartbeatAt, inputs, volume, installedApps, logs] = await Promise.all([
+    const [config, heartbeat, heartbeatAt, inputs, volume, installedApps, logs, sleepTimerEndsAt] = await Promise.all([
       this.loadConfig(),
       this.ctx.storage.get<Record<string, unknown>>("lastHeartbeat"),
       this.ctx.storage.get<number>("lastHeartbeatAt"),
@@ -307,6 +478,7 @@ export class TvHub extends DurableObject<Env> {
       this.ctx.storage.get<Record<string, unknown>>("lastVolume"),
       this.ctx.storage.get<InstalledApp[]>("installedApps"),
       this.ctx.storage.get<string[]>("logs"),
+      this.getActiveSleepTimerEndsAt(),
     ]);
 
     const hbAgeSec = typeof heartbeatAt === "number"
@@ -322,6 +494,7 @@ export class TvHub extends DurableObject<Env> {
       volume: volume ?? null,
       installedApps: Array.isArray(installedApps) ? installedApps : [],
       config,
+      sleepTimerEndsAt,
       logs: Array.isArray(logs) ? logs : [],
     };
   }
@@ -350,19 +523,21 @@ export class TvHub extends DurableObject<Env> {
         }
         return { ok: true, cmd, args: { key } };
       }
-      case "launch_app": {
+      case "launch_app":
+      case "smart_launch_app": {
         const pkg = String(args.pkg || "").trim();
         const app = String(args.app || "").trim().toLowerCase();
         if (pkg) {
           if (!PKG_RE.test(pkg)) return { ok: false, error: "Invalid package name" };
           return { ok: true, cmd, args: { pkg } };
         }
-        if (app && /^[a-z0-9_-]{1,32}$/.test(app)) {
+        if (cmd === "launch_app" && app && /^[a-z0-9_-]{1,32}$/.test(app)) {
           return { ok: true, cmd, args: { app } };
         }
         return { ok: false, error: "Missing valid app or pkg" };
       }
-      case "lg_switch_input": {
+      case "lg_switch_input":
+      case "smart_switch_input": {
         const inputId = String(args.inputId || "").trim();
         if (!INPUT_ID_RE.test(inputId)) {
           return { ok: false, error: "Invalid inputId" };
@@ -681,7 +856,7 @@ export class TvHub extends DurableObject<Env> {
       });
     }
 
-    // 4. Send allowlisted command to Onn
+    // 4. Send allowlisted command to Onn (with cloud orchestration for smart_launch_app & smart_switch_input)
     if (request.method === "POST" && path === "/api/cmd") {
       let body: { cmd?: string; args?: Record<string, unknown> };
       try {
@@ -689,19 +864,112 @@ export class TvHub extends DurableObject<Env> {
       } catch {
         return Response.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
       }
-      const res = await this.sendOnnCommand(String(body.cmd || ""), body.args || {});
+      const rawCmd = String(body.cmd || "");
+      const rawArgs = body.args || {};
+      if (rawCmd === "smart_launch_app") {
+        const clean = this.sanitizeCommand(rawCmd, rawArgs);
+        if (!clean.ok) return Response.json({ ok: false, error: clean.error });
+        const res = await this.handleSmartLaunchApp(String(clean.args.pkg || ""));
+        return Response.json(res);
+      }
+      if (rawCmd === "smart_switch_input") {
+        const clean = this.sanitizeCommand(rawCmd, rawArgs);
+        if (!clean.ok) return Response.json({ ok: false, error: clean.error });
+        const res = await this.handleSmartSwitchInput(String(clean.args.inputId || ""));
+        return Response.json(res);
+      }
+      if (rawCmd === "lg_power_off") {
+        await this.cancelSleepTimerQuietly();
+      }
+      const res = await this.sendOnnCommand(rawCmd, rawArgs);
       return Response.json(res);
+    }
+
+    // 4b. Cloudflare Durable Object Sleep Timer (survives closing Safari/PWA)
+    if (request.method === "POST" && path === "/api/sleep-timer") {
+      let body: { minutes?: number; addMinutes?: number };
+      try {
+        body = (await request.json()) as { minutes?: number; addMinutes?: number };
+      } catch {
+        return Response.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
+      }
+
+      if (typeof body.addMinutes === "number" && Number.isFinite(body.addMinutes)) {
+        const add = Math.max(1, Math.min(180, Math.round(body.addMinutes)));
+        const current = (await this.getActiveSleepTimerEndsAt()) || Date.now();
+        const endsAt = Math.min(Date.now() + 360 * 60_000, current + add * 60_000);
+        await this.ctx.storage.put("sleepTimerEndsAt", endsAt);
+        await this.ctx.storage.setAlarm(endsAt);
+        await this.appendCloudLog(`Sleep timer extended by +${add}m`);
+        this.broadcastUi({ type: "sleepTimer", sleepTimerEndsAt: endsAt });
+        return Response.json({ ok: true, sleepTimerEndsAt: endsAt });
+      }
+
+      const mins = Number(body.minutes ?? 0);
+      if (!Number.isFinite(mins) || mins <= 0) {
+        await this.cancelSleepTimerQuietly();
+        await this.appendCloudLog("Sleep timer cancelled");
+        return Response.json({ ok: true, sleepTimerEndsAt: null });
+      }
+      const clamped = Math.max(1, Math.min(360, Math.round(mins)));
+      const endsAt = Date.now() + clamped * 60_000;
+      await this.ctx.storage.put("sleepTimerEndsAt", endsAt);
+      await this.ctx.storage.setAlarm(endsAt);
+      await this.appendCloudLog(`Sleep timer set for ${clamped}m`);
+      this.broadcastUi({ type: "sleepTimer", sleepTimerEndsAt: endsAt });
+      return Response.json({ ok: true, sleepTimerEndsAt: endsAt });
+    }
+
+    // 4c. Instant Couch Controls for TV Home Screen (Frame Mode, Next/Prev Photo, Pause Slideshow)
+    if (request.method === "POST" && path === "/api/tv-action") {
+      let body: { action?: string };
+      try {
+        body = (await request.json()) as { action?: string };
+      } catch {
+        return Response.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
+      }
+      const action = String(body.action || "").trim().toLowerCase();
+      if (!ALLOWED_TV_ACTIONS.has(action)) {
+        return Response.json({ ok: false, error: `TV action not allowlisted: ${action}` }, { status: 400 });
+      }
+      const cfg = await this.loadConfig();
+      if (action === "pause_toggle") {
+        const nextCfg: RemoteConfig = { ...cfg, slideshowPaused: !cfg.slideshowPaused };
+        await this.ctx.storage.put("config", nextCfg);
+        await this.pushConfigToOnn(nextCfg);
+        this.broadcastUi({ type: "config", config: nextCfg });
+        return Response.json({ ok: true, action, slideshowPaused: nextCfg.slideshowPaused, config: nextCfg });
+      }
+
+      const prevSeq = (await this.ctx.storage.get<number>("tvActionSeq")) || 0;
+      const nextSeq = prevSeq + 1;
+      await Promise.all([
+        this.ctx.storage.put("tvActionSeq", nextSeq),
+        this.ctx.storage.put("tvAction", action),
+      ]);
+      // Push sync_config immediately so Onn WebView triggers refreshCloudPrefs within ~80ms
+      await this.pushConfigToOnn(cfg);
+      return Response.json({ ok: true, action, seq: nextSeq });
     }
 
     // 5. Read / update cloud config (app shortcuts + custom HDMI labels + weather & display prefs)
     if (request.method === "GET" && path === "/weather-prefs") {
-      const cfg = await this.loadConfig();
+      const [cfg, tvActionSeq, tvAction, sleepTimerEndsAt] = await Promise.all([
+        this.loadConfig(),
+        this.ctx.storage.get<number>("tvActionSeq"),
+        this.ctx.storage.get<string>("tvAction"),
+        this.getActiveSleepTimerEndsAt(),
+      ]);
       return Response.json({
         weatherCity: cfg.weatherCity,
         weatherUnit: cfg.weatherUnit,
         backdropMode: cfg.backdropMode,
         showPlanes: cfg.showPlanes,
         photosAlbumUrl: cfg.photosAlbumUrl,
+        slideshowPaused: cfg.slideshowPaused,
+        tvActionSeq: typeof tvActionSeq === "number" ? tvActionSeq : 0,
+        tvAction: typeof tvAction === "string" ? tvAction : "",
+        sleepTimerEndsAt,
       });
     }
 
@@ -772,6 +1040,10 @@ export class TvHub extends DurableObject<Env> {
 
       if (typeof body.showPlanes === "boolean") {
         next.showPlanes = body.showPlanes;
+      }
+
+      if (typeof body.slideshowPaused === "boolean") {
+        next.slideshowPaused = body.slideshowPaused;
       }
 
       if (typeof body.photosAlbumUrl === "string") {
