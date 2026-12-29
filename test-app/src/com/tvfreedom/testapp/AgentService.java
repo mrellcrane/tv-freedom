@@ -101,9 +101,21 @@ public final class AgentService extends Service {
 
     private final BroadcastReceiver powerStateReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            String action = intent == null ? "" : String.valueOf(intent.getAction());
-            log("SYS EVENT: " + action);
-            sendHeartbeatNow();
+            final String action = intent == null ? "" : String.valueOf(intent.getAction());
+            // Dispatch off main thread so WebSocket logging/heartbeat never hit NetworkOnMainThreadException
+            cmdExec.submit(() -> {
+                log("SYS EVENT: " + action);
+                sendHeartbeatNow();
+            });
+            if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                // Probe LG TV at 6s and 22s (after LG Quick Start+ shutdown): stays connected on HDMI_1 (Switch 2),
+                // disconnects cleanly if the TV was powered off with the physical LG remote.
+                sched.schedule(() -> cmdExec.submit(AgentService.this::probeLgAfterScreenOff), 6, TimeUnit.SECONDS);
+                sched.schedule(() -> cmdExec.submit(AgentService.this::probeLgAfterScreenOff), 22, TimeUnit.SECONDS);
+            } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
+                // If user turned TV back on with the physical LG remote, auto-reconnect LG SSAP
+                sched.schedule(() -> cmdExec.submit(AgentService.this::reconnectLgIfAwake), 3, TimeUnit.SECONDS);
+            }
         }
     };
 
@@ -342,18 +354,8 @@ public final class AgentService extends Service {
                     log("Relay CONNECTED to " + url);
                     notifyUi();
                     sendHeartbeatNow();
-                    // Now that Wi-Fi is confirmed up, auto-reconnect LG TV if paired & not yet registered
-                    if (lgClient != null && !lgClient.isRegistered()
-                            && !Prefs.getLgIp(AgentService.this).isEmpty()
-                            && !Prefs.getLgClientKey(AgentService.this).isEmpty()) {
-                        cmdExec.submit(() -> {
-                            try {
-                                lgClient.connect(Prefs.getLgIp(AgentService.this), Prefs.getLgClientKey(AgentService.this));
-                            } catch (Exception e) {
-                                log("LG reconnect after cloud connect failed: " + e.getMessage());
-                            }
-                        });
-                    }
+                    // Now that Wi-Fi is confirmed up, auto-reconnect LG TV if awake, paired & not yet registered
+                    cmdExec.submit(AgentService.this::reconnectLgIfAwake);
                     if (!Prefs.getTvHomeCacheFile(AgentService.this).isFile()) {
                         cmdExec.submit(() -> fetchAndCacheTvHome(false));
                     }
@@ -677,7 +679,10 @@ public final class AgentService extends Service {
                     break;
                 }
                 case "lg_power_off": {
-                    sendReply(id, cmd, true, lgClient.powerOff(), null);
+                    JSONObject res = lgClient.powerOff();
+                    sendReply(id, cmd, true, res, null);
+                    // Close LG socket immediately so lgRegistered flips to false (avoiding stale ON state)
+                    lgClient.disconnect();
                     break;
                 }
                 case "wake_screen": {
@@ -882,6 +887,35 @@ public final class AgentService extends Service {
             }
         } catch (Exception e) {
             log("Refresh LG inputs failed: " + e.getMessage());
+        }
+    }
+
+    private void probeLgAfterScreenOff() {
+        try {
+            if (destroyed || lgClient == null || !lgClient.isRegistered()) return;
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null && pm.isInteractive()) return; // Woke back up already
+            // If the user switched to another HDMI input (e.g. Switch 2), getVolume() succeeds in ~30ms.
+            // If the LG TV was powered off with the physical remote, this throws/times out -> disconnect cleanly.
+            lgClient.getVolume();
+        } catch (Exception e) {
+            log("LG unreachable after screen off (TV likely off): " + e.getMessage());
+            if (lgClient != null) lgClient.disconnect();
+        }
+    }
+
+    private void reconnectLgIfAwake() {
+        try {
+            if (destroyed || lgClient == null || lgClient.isRegistered()) return;
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null && !pm.isInteractive()) return;
+            String ip = Prefs.getLgIp(this);
+            String key = Prefs.getLgClientKey(this);
+            if (!ip.isEmpty() && !key.isEmpty()) {
+                lgClient.connect(ip, key);
+            }
+        } catch (Exception e) {
+            log("LG auto-reconnect while awake failed: " + e.getMessage());
         }
     }
 

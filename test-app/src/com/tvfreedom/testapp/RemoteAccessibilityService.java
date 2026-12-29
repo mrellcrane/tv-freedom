@@ -7,6 +7,7 @@ import android.graphics.Bitmap;
 import android.hardware.HardwareBuffer;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.Display;
@@ -418,6 +419,10 @@ public final class RemoteAccessibilityService extends AccessibilityService {
         if (event == null) return;
         if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
         if (!Prefs.getOverrideHome(this)) return;
+
+        // Never bring MainActivity to front while the Onn is asleep or entering standby
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        if (pm != null && !pm.isInteractive()) return;
 
         CharSequence pkgCs = event.getPackageName();
         if (pkgCs == null) return;

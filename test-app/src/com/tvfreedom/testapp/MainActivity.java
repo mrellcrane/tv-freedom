@@ -15,6 +15,8 @@ import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.util.Base64;
 import android.view.KeyEvent;
@@ -55,6 +57,9 @@ public final class MainActivity extends Activity {
     private static final Map<String, String> BANNER_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, String> ICON_CACHE = new ConcurrentHashMap<>();
 
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable clearWakeRunnable = this::clearWakeFlags;
+
     private WebView webView;
     private volatile boolean pageLoaded = false;
 
@@ -73,14 +78,10 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if (Build.VERSION.SDK_INT >= 27) {
-            setTurnScreenOn(true);
-            setShowWhenLocked(true);
-        } else {
-            getWindow().addFlags(
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-                            | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);
-        }
+        // Never leave setTurnScreenOn(true) or FLAG_KEEP_SCREEN_ON active on the Home screen,
+        // otherwise HDMI-CEC / display changes during LG TV standby wake the Onn and turn the TV back on.
+        clearWakeFlags();
+        applyWakeTriggerIfRequested(getIntent());
 
         setupWebView();
         boolean reconfigured = applyIntentConfig(getIntent());
@@ -92,13 +93,38 @@ public final class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (intent != null && intent.getBooleanExtra("wake_trigger", false)) {
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        }
+        applyWakeTriggerIfRequested(intent);
         if (applyIntentConfig(intent)) {
             startAgent(AgentService.ACTION_RECONNECT);
         }
         pushStateToWebView();
+    }
+
+    private void applyWakeTriggerIfRequested(Intent intent) {
+        if (intent == null || !intent.getBooleanExtra("wake_trigger", false)) {
+            return;
+        }
+        // Consume the extra immediately so system recreations can never replay a wake
+        intent.removeExtra("wake_trigger");
+        if (Build.VERSION.SDK_INT >= 27) {
+            setTurnScreenOn(true);
+        } else {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        }
+        mainHandler.removeCallbacks(clearWakeRunnable);
+        mainHandler.postDelayed(clearWakeRunnable, 2500L);
+    }
+
+    private void clearWakeFlags() {
+        mainHandler.removeCallbacks(clearWakeRunnable);
+        if (Build.VERSION.SDK_INT >= 27) {
+            setTurnScreenOn(false);
+            setShowWhenLocked(false);
+        }
+        getWindow().clearFlags(
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                        | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                        | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
     @Override
@@ -119,11 +145,19 @@ public final class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        clearWakeFlags();
         try { unregisterReceiver(uiReceiver); } catch (Exception ignored) {}
     }
 
     @Override
+    protected void onStop() {
+        super.onStop();
+        clearWakeFlags();
+    }
+
+    @Override
     protected void onDestroy() {
+        mainHandler.removeCallbacks(clearWakeRunnable);
         if (webView != null) {
             webView.destroy();
             webView = null;
