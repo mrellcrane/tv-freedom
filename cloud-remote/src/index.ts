@@ -19,6 +19,45 @@ function securityHeaders(contentType: string): HeadersInit {
   };
 }
 
+async function isAuthorizedFeedRequest(
+  request: Request,
+  url: URL,
+  env: Env,
+  scope: string
+): Promise<boolean> {
+  if (await verifySession(request, env.SESSION_SECRET)) return true;
+  if (env.SESSION_SECRET) {
+    const k = url.searchParams.get("k") || "";
+    const expected = await deriveScopedToken(env.SESSION_SECRET, scope);
+    if (k && expected && (await timingSafeEqualStr(k, expected))) return true;
+  }
+  const auth = request.headers.get("Authorization") || "";
+  if (auth.startsWith("Bearer ")) {
+    const tok = auth.slice(7).trim();
+    if (tok && env.DIAG_TOKEN && (await timingSafeEqualStr(tok, env.DIAG_TOKEN))) return true;
+    if (tok && env.REMOTE_PASSWORD && (await timingSafeEqualStr(tok, env.REMOTE_PASSWORD))) return true;
+  }
+  return false;
+}
+
+function unauthorizedFeedResponse(): Response {
+  return Response.json(
+    { ok: false, error: "Unauthorized" },
+    {
+      status: 401,
+      headers: {
+        ...securityHeaders("application/json"),
+        "Access-Control-Allow-Origin": "https://tv-freedom.local",
+      },
+    }
+  );
+}
+
+function formatRetryMessage(retryAfterSec: number): string {
+  const mins = Math.max(1, Math.ceil(retryAfterSec / 60));
+  return `Too many failed attempts. Try again in ${mins} ${mins === 1 ? "minute" : "minutes"}.`;
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -49,8 +88,11 @@ export default {
       });
     }
 
-    // Minimal weather feed for TV Home Screen (auto-detects via Cloudflare geo or optional saved city)
+    // Authenticated minimal weather feed for TV Home Screen (protects saved home city/address)
     if (request.method === "GET" && path === "/weather.json") {
+      if (!(await isAuthorizedFeedRequest(request, url, env, "tv-feeds"))) {
+        return unauthorizedFeedResponse();
+      }
       let cityOverride = url.searchParams.get("city") || "";
       let unitRaw = url.searchParams.get("unit") || "";
       try {
@@ -74,8 +116,11 @@ export default {
       });
     }
 
-    // Live "Planes Overhead" ADS-B radar feed (auto-detects via Cloudflare geo or saved weather city)
+    // Authenticated live "Planes Overhead" ADS-B radar feed (protects saved home radar coordinates)
     if (request.method === "GET" && path === "/planes.json") {
+      if (!(await isAuthorizedFeedRequest(request, url, env, "tv-feeds"))) {
+        return unauthorizedFeedResponse();
+      }
       let cityOverride = url.searchParams.get("city") || "";
       try {
         const stub = env.TV_HUB.get(env.TV_HUB.idFromName("living-room"));
@@ -99,33 +144,8 @@ export default {
 
     // Authenticated personal Google Photos shared album feed (scoped TV HMAC token or iPhone session)
     if (request.method === "GET" && path === "/my-photos.json") {
-      let authed = await verifySession(request, env.SESSION_SECRET);
-      if (!authed && env.SESSION_SECRET) {
-        const k = url.searchParams.get("k") || "";
-        const expected = await deriveScopedToken(env.SESSION_SECRET, "my-photos");
-        if (k && expected) {
-          authed = await timingSafeEqualStr(k, expected);
-        }
-      }
-      if (!authed) {
-        const auth = request.headers.get("Authorization") || "";
-        if (auth.startsWith("Bearer ")) {
-          const tok = auth.slice(7).trim();
-          if (tok && env.DIAG_TOKEN) authed = await timingSafeEqualStr(tok, env.DIAG_TOKEN);
-          if (!authed && tok && env.REMOTE_PASSWORD) authed = await timingSafeEqualStr(tok, env.REMOTE_PASSWORD);
-        }
-      }
-      if (!authed) {
-        return Response.json(
-          { ok: false, error: "Unauthorized" },
-          {
-            status: 401,
-            headers: {
-              ...securityHeaders("application/json"),
-              "Access-Control-Allow-Origin": "https://tv-freedom.local",
-            },
-          }
-        );
+      if (!(await isAuthorizedFeedRequest(request, url, env, "my-photos"))) {
+        return unauthorizedFeedResponse();
       }
 
       let albumUrl = "";
@@ -152,33 +172,8 @@ export default {
 
     // Authenticated on-demand EXIF GPS location lookup for a single Google Photo
     if (request.method === "GET" && path === "/my-photo-meta.json") {
-      let authed = await verifySession(request, env.SESSION_SECRET);
-      if (!authed && env.SESSION_SECRET) {
-        const k = url.searchParams.get("k") || "";
-        const expected = await deriveScopedToken(env.SESSION_SECRET, "my-photos");
-        if (k && expected) {
-          authed = await timingSafeEqualStr(k, expected);
-        }
-      }
-      if (!authed) {
-        const auth = request.headers.get("Authorization") || "";
-        if (auth.startsWith("Bearer ")) {
-          const tok = auth.slice(7).trim();
-          if (tok && env.DIAG_TOKEN) authed = await timingSafeEqualStr(tok, env.DIAG_TOKEN);
-          if (!authed && tok && env.REMOTE_PASSWORD) authed = await timingSafeEqualStr(tok, env.REMOTE_PASSWORD);
-        }
-      }
-      if (!authed) {
-        return Response.json(
-          { ok: false, error: "Unauthorized" },
-          {
-            status: 401,
-            headers: {
-              ...securityHeaders("application/json"),
-              "Access-Control-Allow-Origin": "https://tv-freedom.local",
-            },
-          }
-        );
+      if (!(await isAuthorizedFeedRequest(request, url, env, "my-photos"))) {
+        return unauthorizedFeedResponse();
       }
 
       const base = url.searchParams.get("u") || "";
@@ -236,7 +231,7 @@ export default {
       });
     }
 
-    // Login / Logout
+    // Login / Logout (with Durable Object brute-force rate limiting)
     if (request.method === "POST" && path === "/api/login") {
       if (!env.REMOTE_PASSWORD || !env.SESSION_SECRET) {
         return Response.json(
@@ -244,19 +239,83 @@ export default {
           { status: 500, headers: securityHeaders("application/json") }
         );
       }
+      const clientIp = (request.headers.get("CF-Connecting-IP") || "unknown").slice(0, 64);
+      const stub = env.TV_HUB.get(env.TV_HUB.idFromName("living-room"));
+      try {
+        const guardResp = await stub.fetch("https://internal/login-guard", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "check", ip: clientIp }),
+        });
+        if (guardResp.ok) {
+          const guard = (await guardResp.json()) as { allowed?: boolean; retryAfterSec?: number };
+          if (guard.allowed === false) {
+            const retrySec = Math.max(1, Math.round(guard.retryAfterSec || 900));
+            return Response.json(
+              { ok: false, error: formatRetryMessage(retrySec) },
+              {
+                status: 429,
+                headers: {
+                  ...securityHeaders("application/json"),
+                  "Retry-After": String(retrySec),
+                },
+              }
+            );
+          }
+        }
+      } catch {
+        // Fail open only if internal DO storage is temporarily unreachable
+      }
+
       let body: { password?: string };
       try {
         body = (await request.json()) as { password?: string };
       } catch {
-        return Response.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
+        return Response.json({ ok: false, error: "Invalid JSON" }, { status: 400, headers: securityHeaders("application/json") });
       }
       const ok = await timingSafeEqualStr(String(body.password || ""), env.REMOTE_PASSWORD);
       if (!ok) {
+        try {
+          const failResp = await stub.fetch("https://internal/login-guard", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "fail", ip: clientIp }),
+          });
+          if (failResp.ok) {
+            const res = (await failResp.json()) as { allowed?: boolean; retryAfterSec?: number };
+            if (res.allowed === false) {
+              const retrySec = Math.max(1, Math.round(res.retryAfterSec || 900));
+              return Response.json(
+                { ok: false, error: formatRetryMessage(retrySec) },
+                {
+                  status: 429,
+                  headers: {
+                    ...securityHeaders("application/json"),
+                    "Retry-After": String(retrySec),
+                  },
+                }
+              );
+            }
+          }
+        } catch {
+          // ignore
+        }
         return Response.json(
           { ok: false, error: "Wrong password" },
           { status: 401, headers: securityHeaders("application/json") }
         );
       }
+
+      try {
+        await stub.fetch("https://internal/login-guard", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "success", ip: clientIp }),
+        });
+      } catch {
+        // ignore
+      }
+
       const cookie = await createSessionCookie(env.SESSION_SECRET, isHttps);
       return new Response(JSON.stringify({ ok: true }), {
         status: 200,
@@ -283,8 +342,11 @@ export default {
       if (!auth.startsWith("Bearer ") || !(await timingSafeEqualStr(auth.slice(7).trim(), env.DEVICE_TOKEN))) {
         return new Response("Unauthorized", { status: 401 });
       }
-      const photosToken = await deriveScopedToken(env.SESSION_SECRET, "my-photos");
-      return new Response(renderTvHomeHtml(url.origin, photosToken), {
+      const [photosToken, feedsToken] = await Promise.all([
+        deriveScopedToken(env.SESSION_SECRET, "my-photos"),
+        deriveScopedToken(env.SESSION_SECRET, "tv-feeds"),
+      ]);
+      return new Response(renderTvHomeHtml(url.origin, photosToken, feedsToken), {
         headers: {
           ...securityHeaders("text/html; charset=utf-8"),
           "X-Tv-Home-Version": TV_HOME_VERSION,

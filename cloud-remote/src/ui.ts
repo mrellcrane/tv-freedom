@@ -460,10 +460,10 @@ export function renderAppHtml(authenticated: boolean): string {
       <div>
         <div class="section-head" style="margin-bottom:6px;">
           <span class="section-title">HDMI Inputs</span>
-          <button class="btn-sm" style="height:26px;padding:0 10px;font-size:12px;" onclick="refreshInputs()">↻ Refresh</button>
+          <button class="btn-sm" style="height:26px;padding:0 10px;font-size:12px;" onclick="refreshInputs(false, true)">↻ Refresh</button>
         </div>
         <div id="inputsRow" class="inputs-row">
-          <button class="input-chip" onclick="refreshInputs()">Tap to load HDMI inputs</button>
+          <button class="input-chip" onclick="refreshInputs(false, true)">Tap to load HDMI inputs</button>
         </div>
       </div>
 
@@ -554,7 +554,7 @@ export function renderAppHtml(authenticated: boolean): string {
         <h3>Rename HDMI Inputs</h3>
         <div id="settingsInputsList" class="small">Connect to LG TV to see HDMI inputs.</div>
         <div class="row" style="margin-top:4px;">
-          <button style="height:40px;" onclick="refreshInputs()">↻ Refresh Inputs</button>
+          <button style="height:40px;" onclick="refreshInputs(false, true)">↻ Refresh Inputs</button>
           <button class="primary" style="height:40px;" onclick="saveInputLabels()">Save Labels</button>
         </div>
       </div>
@@ -580,7 +580,7 @@ export function renderAppHtml(authenticated: boolean): string {
         </div>
         <div class="row">
           <button style="height:40px;" onclick="saveLgConfig()">Save LG Config</button>
-          <button class="primary" style="height:40px;" onclick="sendCmd('lg_connect')">Reconnect / Pair LG</button>
+          <button class="primary" style="height:40px;" onclick="sendCmd('lg_connect', { force: true })">Reconnect / Pair LG</button>
         </div>
       </div>
 
@@ -723,11 +723,19 @@ async function goHome() {
 }
 
 let powerBusyUntil = 0;
+let powerOnRunId = 0;
+let wakingTv = false;
+let lastAutoInputsAt = 0;
+let lastAutoVolAt = 0;
+const AUTO_LG_REFRESH_COOLDOWN_MS = 5000;
+
 async function togglePower() {
   if (Date.now() < powerBusyUntil) return;
   powerBusyUntil = Date.now() + 2000;
   const tvIsOn = Boolean(STATE.heartbeat?.lgRegistered);
   if (tvIsOn) {
+    wakingTv = false;
+    powerOnRunId++;
     await powerOff();
   } else {
     await powerOn();
@@ -735,16 +743,54 @@ async function togglePower() {
 }
 
 async function powerOn() {
-  showToast("Turning TV on…");
+  const runId = ++powerOnRunId;
+  wakingTv = true;
+  showToast("Waking TV…");
   const r = await sendCmd("wake_all", {}, true);
+  if (runId !== powerOnRunId) return;
   if (!r.ok) {
+    wakingTv = false;
     showToast(r.error || "Wake failed", true);
     return;
   }
+
+  // Step 1 (~3.2s): If first wake did not flip screen interactive yet, send one clean wake_screen retry
   setTimeout(async () => {
-    await sendCmd("lg_connect", {}, true);
-    setTimeout(() => refreshAll(true), 1200);
-  }, 4500);
+    if (runId !== powerOnRunId || !wakingTv) return;
+    if (STATE.heartbeat?.lgRegistered) {
+      wakingTv = false;
+      showToast("TV is on");
+      return;
+    }
+    if (STATE.heartbeat?.isInteractive === false) {
+      showToast("Retrying wake…");
+      await sendCmd("wake_screen", {}, true);
+    }
+  }, 3200);
+
+  // Step 2 (~6.2s): Only ask Onn to connect LG if Onn hasn't already auto-connected on SCREEN_ON
+  setTimeout(async () => {
+    if (runId !== powerOnRunId || !wakingTv) return;
+    if (STATE.heartbeat?.lgRegistered) {
+      wakingTv = false;
+      showToast("TV is on");
+      return;
+    }
+    const st = STATE.heartbeat?.lgState;
+    if (st !== "connecting" && st !== "registering") {
+      showToast("Connecting LG TV…");
+      await sendCmd("lg_connect", {}, true);
+    }
+  }, 6200);
+
+  // Step 3 (~9.5s): Final gentle state check if still waiting
+  setTimeout(() => {
+    if (runId !== powerOnRunId || !wakingTv) return;
+    wakingTv = false;
+    if (!STATE.heartbeat?.lgRegistered) {
+      refreshAll(true);
+    }
+  }, 9500);
 }
 
 async function powerOff() {
@@ -758,8 +804,11 @@ async function toggleMute() {
   await sendCmd("lg_mute", { mute: !currentlyMuted });
 }
 
-async function refreshInputs(silent = false) {
-  const r = await sendCmd("lg_list_inputs", {}, true);
+async function refreshInputs(silent = false, force = false) {
+  const now = Date.now();
+  if (!force && silent && now - lastAutoInputsAt < AUTO_LG_REFRESH_COOLDOWN_MS) return;
+  lastAutoInputsAt = now;
+  const r = await sendCmd("lg_list_inputs", force ? { force: true } : {}, true);
   if (r.ok && r.data?.payload?.devices) {
     STATE.inputs = r.data.payload.devices;
     renderInputs();
@@ -768,15 +817,32 @@ async function refreshInputs(silent = false) {
   }
 }
 
+async function refreshVolume(silent = true, force = false) {
+  const now = Date.now();
+  if (!force && silent && now - lastAutoVolAt < AUTO_LG_REFRESH_COOLDOWN_MS) return;
+  lastAutoVolAt = now;
+  await sendCmd("lg_get_volume", force ? { force: true } : {}, silent);
+}
+
 async function refreshAll(silent = false) {
   try {
     const s = await api("/api/state");
     applyState(s);
     if (s.onnConnected) {
-      if (s.heartbeat?.lgRegistered) {
-        sendCmd("lg_get_volume", {}, true);
-        if (!s.inputs || s.inputs.length === 0) refreshInputs(true);
-      } else if (s.heartbeat?.lgIp && s.heartbeat?.lgHasClientKey) {
+      const hb = s.heartbeat;
+      if (hb?.lgRegistered) {
+        refreshVolume(true, !silent);
+        if (!silent || !s.inputs || s.inputs.length === 0) {
+          refreshInputs(true, !silent);
+        }
+      } else if (
+        hb?.isInteractive === true &&
+        hb?.lgIp &&
+        hb?.lgHasClientKey &&
+        hb?.lgState !== "connecting" &&
+        hb?.lgState !== "registering"
+      ) {
+        // Only auto-connect LG when the Onn is actually awake (avoids 10s timeouts while TV is off)
         sendCmd("lg_connect", {}, true);
       }
     }
@@ -926,7 +992,7 @@ function renderInputs() {
     const b = document.createElement("button");
     b.className = "input-chip";
     b.textContent = "Tap Refresh to load HDMI inputs";
-    b.onclick = () => refreshInputs();
+    b.onclick = () => refreshInputs(false, true);
     row.appendChild(b);
   } else {
     STATE.inputs.forEach((dev) => {
@@ -1159,9 +1225,15 @@ function connectLiveWs() {
         STATE.onnConnected = Boolean(msg.onnConnected);
         STATE.heartbeat = msg.heartbeat;
         renderAll();
-        if (msg.heartbeat?.lgRegistered && (!wasLgReady || STATE.inputs.length === 0)) {
-          refreshInputs(true);
-          sendCmd("lg_get_volume", {}, true);
+        if (msg.heartbeat?.lgRegistered) {
+          if (wakingTv) {
+            wakingTv = false;
+            showToast("TV is on");
+          }
+          if (!wasLgReady || STATE.inputs.length === 0) {
+            refreshInputs(true, false);
+            refreshVolume(true, false);
+          }
         }
       } else if (msg.type === "inputs") {
         STATE.inputs = msg.inputs || [];

@@ -88,14 +88,72 @@ interface PendingRequest {
   timer: ReturnType<typeof setTimeout>;
 }
 
+interface LoginBucket {
+  fails: number[];
+  lockedUntil: number;
+}
+
+type LoginGuardStore = Record<string, LoginBucket>;
+
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_IP_MAX_FAILS = 5;
+const LOGIN_IP_LOCK_MS = 15 * 60 * 1000;
+const LOGIN_IP_SEVERE_FAILS = 10;
+const LOGIN_IP_SEVERE_LOCK_MS = 30 * 60 * 1000;
+const LOGIN_GLOBAL_MAX_FAILS = 20;
+const LOGIN_GLOBAL_LOCK_MS = 15 * 60 * 1000;
+const DEFAULT_LOG_TZ = "America/Los_Angeles";
+const READ_CACHE_MS = 2500;
+
 const PKG_RE = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/;
 const INPUT_ID_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const IPV4_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
 const MAC_RE = /^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/;
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
+function isValidTimeZone(tz: string): boolean {
+  if (!tz || tz.length > 64) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz }).format(new Date());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function formatClockTime(tz: string): string {
+  const safeTz = isValidTimeZone(tz) ? tz : DEFAULT_LOG_TZ;
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone: safeTz,
+      hourCycle: "h23",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(11, 19);
+  }
+}
+
+function maskIpForLog(ip: string): string {
+  const s = ip.trim();
+  if (s.includes(".")) {
+    const parts = s.split(".");
+    if (parts.length === 4) return `${parts[0]}.${parts[1]}.x.x`;
+  }
+  if (s.includes(":")) {
+    const parts = s.split(":");
+    return `${parts.slice(0, 2).join(":")}:*`;
+  }
+  return "client";
+}
+
 export class TvHub extends DurableObject<Env> {
   private pending = new Map<string, PendingRequest>();
+  private inFlight = new Map<string, Promise<Record<string, unknown>>>();
+  private readCache = new Map<string, { at: number; res: Record<string, unknown> }>();
+  private cachedLogTz: string | null = null;
   private cmdSeq = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -104,6 +162,106 @@ export class TvHub extends DurableObject<Env> {
     this.ctx.setWebSocketAutoResponse(
       new WebSocketRequestResponsePair("ping", "pong")
     );
+  }
+
+  private async getLogTimeZone(): Promise<string> {
+    if (this.cachedLogTz) return this.cachedLogTz;
+    const stored = await this.ctx.storage.get<string>("logTimezone");
+    const tz = stored && isValidTimeZone(stored) ? stored : DEFAULT_LOG_TZ;
+    this.cachedLogTz = tz;
+    return tz;
+  }
+
+  private async appendCloudLog(message: string): Promise<void> {
+    const tz = await this.getLogTimeZone();
+    await this.appendLog(`[${formatClockTime(tz)}] CLOUD: ${message}`);
+  }
+
+  private async handleLoginGuard(
+    action: string,
+    rawIp: string
+  ): Promise<{ allowed: boolean; retryAfterSec?: number }> {
+    const now = Date.now();
+    const ip = (rawIp || "unknown").trim().slice(0, 64) || "unknown";
+    const store: LoginGuardStore = { ...((await this.ctx.storage.get<LoginGuardStore>("loginGuard")) || {}) };
+
+    // Prune stale buckets so Durable Object storage stays tiny
+    for (const [k, b] of Object.entries(store)) {
+      if (!b || !Array.isArray(b.fails)) {
+        delete store[k];
+        continue;
+      }
+      b.fails = b.fails.filter((ts) => now - ts < LOGIN_WINDOW_MS);
+      if (b.fails.length === 0 && (!b.lockedUntil || b.lockedUntil <= now)) {
+        delete store[k];
+      }
+    }
+    const keys = Object.keys(store);
+    if (keys.length > 100) {
+      for (const k of keys.slice(0, keys.length - 100)) {
+        if (k !== "__global__" && k !== ip) delete store[k];
+      }
+    }
+
+    const globalBucket = store["__global__"];
+    const ipBucket = store[ip];
+    const activeLockUntil = Math.max(globalBucket?.lockedUntil || 0, ipBucket?.lockedUntil || 0);
+
+    if (action === "check") {
+      if (activeLockUntil > now) {
+        return { allowed: false, retryAfterSec: Math.ceil((activeLockUntil - now) / 1000) };
+      }
+      return { allowed: true };
+    }
+
+    if (action === "success") {
+      if (store[ip]) {
+        delete store[ip];
+        await this.ctx.storage.put("loginGuard", store);
+      }
+      return { allowed: true };
+    }
+
+    if (action === "fail") {
+      const nextIp: LoginBucket = ipBucket ? { ...ipBucket, fails: [...ipBucket.fails] } : { fails: [], lockedUntil: 0 };
+      const nextGlobal: LoginBucket = globalBucket
+        ? { ...globalBucket, fails: [...globalBucket.fails] }
+        : { fails: [], lockedUntil: 0 };
+
+      nextIp.fails.push(now);
+      nextGlobal.fails.push(now);
+
+      let newlyLocked = false;
+      if (nextIp.fails.length >= LOGIN_IP_SEVERE_FAILS) {
+        nextIp.lockedUntil = Math.max(nextIp.lockedUntil, now + LOGIN_IP_SEVERE_LOCK_MS);
+        newlyLocked = true;
+      } else if (nextIp.fails.length >= LOGIN_IP_MAX_FAILS) {
+        nextIp.lockedUntil = Math.max(nextIp.lockedUntil, now + LOGIN_IP_LOCK_MS);
+        newlyLocked = true;
+      }
+
+      if (nextGlobal.fails.length >= LOGIN_GLOBAL_MAX_FAILS) {
+        nextGlobal.lockedUntil = Math.max(nextGlobal.lockedUntil, now + LOGIN_GLOBAL_LOCK_MS);
+        newlyLocked = true;
+      }
+
+      store[ip] = nextIp;
+      store["__global__"] = nextGlobal;
+      await this.ctx.storage.put("loginGuard", store);
+
+      const lockUntil = Math.max(nextIp.lockedUntil, nextGlobal.lockedUntil);
+      if (newlyLocked && lockUntil > now) {
+        await this.appendCloudLog(
+          `Login rate-limited for ${maskIpForLog(ip)} (${nextIp.fails.length} failed attempts)`
+        );
+      }
+      if (lockUntil > now) {
+        return { allowed: false, retryAfterSec: Math.ceil((lockUntil - now) / 1000) };
+      }
+      return { allowed: true };
+    }
+
+    return { allowed: true };
   }
 
   private async loadConfig(): Promise<RemoteConfig> {
@@ -178,7 +336,7 @@ export class TvHub extends DurableObject<Env> {
   private sanitizeCommand(
     cmd: string,
     rawArgs: Record<string, unknown>
-  ): { ok: true; cmd: string; args: Record<string, unknown> } | { ok: false; error: string } {
+  ): { ok: true; cmd: string; args: Record<string, unknown>; force?: boolean } | { ok: false; error: string } {
     if (!ALLOWED_COMMANDS.has(cmd)) {
       return { ok: false, error: `Command not allowlisted: ${cmd}` };
     }
@@ -210,6 +368,11 @@ export class TvHub extends DurableObject<Env> {
           return { ok: false, error: "Invalid inputId" };
         }
         return { ok: true, cmd, args: { inputId } };
+      }
+      case "lg_connect":
+      case "lg_list_inputs":
+      case "lg_get_volume": {
+        return { ok: true, cmd, args: {}, force: Boolean(args.force) };
       }
       case "lg_mute": {
         return { ok: true, cmd, args: { mute: Boolean(args.mute) } };
@@ -282,6 +445,57 @@ export class TvHub extends DurableObject<Env> {
       return { ok: false, error: "Onn 4K Plus is not connected" };
     }
 
+    // Invalidate short-lived read caches when mutating LG state
+    if (
+      clean.cmd === "lg_switch_input" ||
+      clean.cmd === "lg_power_off" ||
+      clean.cmd === "lg_connect" ||
+      clean.cmd === "smart_home"
+    ) {
+      this.readCache.delete("lg_list_inputs");
+      this.readCache.delete("lg_get_volume");
+    } else if (
+      clean.cmd === "lg_volume_up" ||
+      clean.cmd === "lg_volume_down" ||
+      clean.cmd === "lg_mute"
+    ) {
+      this.readCache.delete("lg_get_volume");
+    }
+
+    // Prevent redundant lg_connect calls from tearing down an active or connecting LG socket
+    if (clean.cmd === "lg_connect" && !clean.force) {
+      const [hb, hbAt] = await Promise.all([
+        this.ctx.storage.get<Record<string, unknown>>("lastHeartbeat"),
+        this.ctx.storage.get<number>("lastHeartbeatAt"),
+      ]);
+      const hbAgeMs = typeof hbAt === "number" ? Date.now() - hbAt : Infinity;
+      if (hb && hbAgeMs < 35000 && hb.lgRegistered === true) {
+        return { ok: true, cmd: "lg_connect", data: "LG TV already connected", skipped: true };
+      }
+      if (hb && hbAgeMs < 12000 && (hb.lgState === "connecting" || hb.lgState === "registering")) {
+        return { ok: true, cmd: "lg_connect", data: "LG TV connection already in progress", skipped: true };
+      }
+    }
+
+    // Serve fresh cached response for rapid duplicate reads across tabs/heartbeats
+    const isCacheableRead = clean.cmd === "lg_list_inputs" || clean.cmd === "lg_get_volume";
+    if (isCacheableRead && !clean.force) {
+      const cached = this.readCache.get(clean.cmd);
+      if (cached && Date.now() - cached.at < READ_CACHE_MS) {
+        return { ...cached.res, cached: true };
+      }
+    }
+
+    // Coalesce concurrent identical read/connect commands into a single Onn round-trip
+    const isCoalesced =
+      clean.cmd === "lg_list_inputs" ||
+      clean.cmd === "lg_get_volume" ||
+      (clean.cmd === "lg_connect" && !clean.force);
+    if (isCoalesced) {
+      const existing = this.inFlight.get(clean.cmd);
+      if (existing) return existing;
+    }
+
     // For smart_home, inject configured onnInputId if caller did not specify one
     let finalArgs = clean.args;
     if (clean.cmd === "smart_home" && !finalArgs.inputId) {
@@ -295,7 +509,7 @@ export class TvHub extends DurableObject<Env> {
     const reqId = `c${Date.now().toString(36)}_${this.cmdSeq}`;
     const t0 = Date.now();
 
-    return new Promise((resolve) => {
+    const p = new Promise<Record<string, unknown>>((resolve) => {
       const timer = setTimeout(() => {
         this.pending.delete(reqId);
         resolve({ ok: false, error: `Timed out waiting for Onn reply to '${clean.cmd}'` });
@@ -304,7 +518,11 @@ export class TvHub extends DurableObject<Env> {
       this.pending.set(reqId, {
         resolve: (res) => {
           clearTimeout(timer);
-          resolve({ ...res, rttMs: Date.now() - t0 });
+          const out: Record<string, unknown> = { ...res, rttMs: Date.now() - t0 };
+          if (isCacheableRead && Boolean(out.ok)) {
+            this.readCache.set(clean.cmd, { at: Date.now(), res: out });
+          }
+          resolve(out);
         },
         timer,
       });
@@ -317,6 +535,17 @@ export class TvHub extends DurableObject<Env> {
         resolve({ ok: false, error: err instanceof Error ? err.message : String(err) });
       }
     });
+
+    if (isCoalesced) {
+      this.inFlight.set(clean.cmd, p);
+      p.finally(() => {
+        if (this.inFlight.get(clean.cmd) === p) {
+          this.inFlight.delete(clean.cmd);
+        }
+      });
+    }
+
+    return p;
   }
 
   private async pushConfigToOnn(config: RemoteConfig): Promise<void> {
@@ -339,11 +568,30 @@ export class TvHub extends DurableObject<Env> {
     const url = new URL(request.url);
     const path = url.pathname;
 
+    // 0. Internal brute-force rate-limit guard (called only by Worker entrypoint)
+    if (request.method === "POST" && path === "/login-guard") {
+      let body: { action?: string; ip?: string };
+      try {
+        body = (await request.json()) as { action?: string; ip?: string };
+      } catch {
+        return Response.json({ allowed: true });
+      }
+      const res = await this.handleLoginGuard(String(body.action || ""), String(body.ip || ""));
+      return Response.json(res);
+    }
+
     // 1. Onn 4K Plus outbound WebSocket (already authenticated by Worker entrypoint)
     if (path === "/onn") {
       if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
         return new Response("Expected WebSocket", { status: 426 });
       }
+      // Learn Onn's local IANA timezone from Cloudflare edge metadata so CLOUD logs match device time
+      const cfTz = (request as Request & { cf?: Record<string, unknown> }).cf?.timezone;
+      if (typeof cfTz === "string" && isValidTimeZone(cfTz)) {
+        this.cachedLogTz = cfTz;
+        await this.ctx.storage.put("logTimezone", cfTz);
+      }
+
       // Close any existing Onn connections so we always hold one clean socket
       for (const old of this.ctx.getWebSockets("onn")) {
         try {
@@ -357,7 +605,7 @@ export class TvHub extends DurableObject<Env> {
       const [client, server] = Object.values(pair);
       this.ctx.acceptWebSocket(server, ["onn"]);
 
-      await this.appendLog(`[${new Date().toISOString().slice(11, 19)}] CLOUD: Onn connected`);
+      await this.appendCloudLog("Onn connected");
       const cfg = await this.loadConfig();
       try {
         server.send(JSON.stringify({ id: "cfg_init", cmd: "sync_config", args: { ...cfg, tvHomeVersion: TV_HOME_VERSION } }));
@@ -581,8 +829,8 @@ export class TvHub extends DurableObject<Env> {
               args: { ...cfg, tvHomeVersion: TV_HOME_VERSION },
             })
           );
-          await this.appendLog(
-            `[${new Date().toISOString().slice(11, 19)}] CLOUD: Pushed TV Home update (${reportedVer || "none"} -> ${TV_HOME_VERSION})`
+          await this.appendCloudLog(
+            `Pushed TV Home update (${reportedVer || "none"} -> ${TV_HOME_VERSION})`
           );
         } catch {
           await this.pushConfigToOnn(cfg);
@@ -641,7 +889,7 @@ export class TvHub extends DurableObject<Env> {
     if (tags.includes("onn")) {
       const remaining = this.ctx.getWebSockets("onn").filter((s) => s !== ws);
       if (remaining.length === 0) {
-        await this.appendLog(`[${new Date().toISOString().slice(11, 19)}] CLOUD: Onn disconnected (${code} ${reason})`);
+        await this.appendCloudLog(`Onn disconnected (${code} ${reason})`);
         this.broadcastUi({ type: "status", onnConnected: false });
       }
     }

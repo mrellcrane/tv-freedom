@@ -16,7 +16,7 @@ import { LIVE_EARTH_VIEWS, MOOD_LANDSCAPES, MUSEUM_ARTWORKS } from "./backdrops"
 import { CURATED_WALLPAPERS } from "./wallpapers";
 
 /** Update this timestamp whenever deploying a new TV Home UI (version hash updates automatically). */
-export const TV_HOME_UPDATED = "Dec 29, 8:28 AM";
+export const TV_HOME_UPDATED = "Dec 29, 8:55 AM";
 
 function computeVersionHash(str: string): string {
   let h = 2166136261;
@@ -3361,12 +3361,12 @@ export const TV_HOME_VERSION = computeVersionHash(
     TV_HOME_UPDATED
 );
 
-export function renderTvHomeHtml(workerOrigin: string, photosToken = ""): string {
+export function renderTvHomeHtml(workerOrigin: string, photosToken = "", feedsToken = ""): string {
   const safeOrigin = workerOrigin.replace(/\/+$/, "");
   const feedUrl = safeOrigin ? `${safeOrigin}/wallpapers.json` : "";
-  const weatherUrl = safeOrigin ? `${safeOrigin}/weather.json` : "";
+  const weatherUrl = safeOrigin && feedsToken ? `${safeOrigin}/weather.json?k=${encodeURIComponent(feedsToken)}` : "";
   const prefsUrl = safeOrigin ? `${safeOrigin}/tv-prefs.json` : "";
-  const planesUrl = safeOrigin ? `${safeOrigin}/planes.json` : "";
+  const planesUrl = safeOrigin && feedsToken ? `${safeOrigin}/planes.json?k=${encodeURIComponent(feedsToken)}` : "";
   const photosUrl = safeOrigin && photosToken ? `${safeOrigin}/my-photos.json?k=${encodeURIComponent(photosToken)}` : "";
   const photoMetaUrl = safeOrigin && photosToken ? `${safeOrigin}/my-photo-meta.json?k=${encodeURIComponent(photosToken)}` : "";
   return RAW_TV_HOME_HTML
