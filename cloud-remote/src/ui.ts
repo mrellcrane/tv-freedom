@@ -179,25 +179,21 @@ export function renderAppHtml(authenticated: boolean): string {
       background: var(--surface);
     }
 
-    /* Power + Volume Row */
-    .power-row {
+    /* Power + Volume Bar */
+    .control-bar {
       display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-    }
-    .power-row button { height: 48px; border-radius: 16px; font-size: 15px; }
-
-    .vol-row {
-      display: grid;
-      grid-template-columns: 1fr 1fr 1fr;
-      gap: 10px;
+      grid-template-columns: 56px 1fr 1fr 1fr;
+      gap: 8px;
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 20px;
       padding: 8px;
     }
-    .vol-row button { height: 46px; border-radius: 14px; font-size: 15px; }
-    .vol-row button.muted { background: #7f1d1d; border-color: #ef4444; }
+    .control-bar button { height: 46px; border-radius: 14px; font-size: 15px; }
+    .control-bar button.muted { background: #7f1d1d; border-color: #ef4444; }
+    .power-toggle { font-size: 20px !important; padding: 0; }
+    .power-toggle.is-on { background: #450a0a; border-color: #ef4444; color: #fecaca; }
+    .power-toggle.is-off { background: #14532d; border-color: #22c55e; color: #dcfce7; }
 
     /* HDMI Inputs */
     .section-head {
@@ -452,14 +448,9 @@ export function renderAppHtml(authenticated: boolean): string {
         </div>
       </div>
 
-      <!-- Power -->
-      <div class="power-row">
-        <button class="power-on" onclick="powerOn()">⏻ Power On</button>
-        <button class="power-off" onclick="powerOff()">⏼ Power Off</button>
-      </div>
-
-      <!-- Volume -->
-      <div class="vol-row">
+      <!-- Smart Power + Volume -->
+      <div class="control-bar">
+        <button id="powerBtn" class="power-toggle is-on" aria-label="Power" title="Toggle TV Power" onclick="togglePower()">⏻</button>
         <button onclick="sendCmd('lg_volume_down')">Vol −</button>
         <button id="muteBtn" onclick="toggleMute()">Mute</button>
         <button onclick="sendCmd('lg_volume_up')">Vol +</button>
@@ -721,8 +712,20 @@ async function goHome() {
   if (!r.ok) showToast(r.error || "Home failed", true);
 }
 
+let powerBusyUntil = 0;
+async function togglePower() {
+  if (Date.now() < powerBusyUntil) return;
+  powerBusyUntil = Date.now() + 2000;
+  const tvIsOn = Boolean(STATE.heartbeat?.lgRegistered);
+  if (tvIsOn) {
+    await powerOff();
+  } else {
+    await powerOn();
+  }
+}
+
 async function powerOn() {
-  showToast("Waking TV & Onn…");
+  showToast("Turning TV on…");
   const r = await sendCmd("wake_all", {}, true);
   if (!r.ok) {
     showToast(r.error || "Wake failed", true);
@@ -735,7 +738,7 @@ async function powerOn() {
 }
 
 async function powerOff() {
-  showToast("Powering off TV…");
+  showToast("Turning TV off…");
   const r = await sendCmd("lg_power_off", {}, true);
   if (!r.ok) showToast(r.error || "Power off failed", true);
 }
@@ -870,6 +873,14 @@ function renderAll() {
   } else {
     lgPill.className = "pill warn";
     lgPill.innerHTML = '<span class="dot"></span>LG: ' + (hb.lgState || "Standby");
+  }
+
+  const powerBtn = document.getElementById("powerBtn");
+  if (powerBtn) {
+    const tvIsOn = Boolean(hb?.lgRegistered);
+    powerBtn.className = "power-toggle " + (tvIsOn ? "is-on" : "is-off");
+    powerBtn.title = tvIsOn ? "Turn TV Off" : "Turn TV On";
+    powerBtn.setAttribute("aria-label", tvIsOn ? "Turn TV Off" : "Turn TV On");
   }
 
   const muteBtn = document.getElementById("muteBtn");
