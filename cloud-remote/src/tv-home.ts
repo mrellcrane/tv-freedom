@@ -16,7 +16,7 @@ import { LIVE_EARTH_VIEWS, MOOD_LANDSCAPES, MUSEUM_ARTWORKS } from "./backdrops"
 import { CURATED_WALLPAPERS } from "./wallpapers";
 
 /** Update this timestamp whenever deploying a new TV Home UI (version hash updates automatically). */
-export const TV_HOME_UPDATED = "Dec 29, 6:30 AM";
+export const TV_HOME_UPDATED = "Dec 29, 8:15 AM";
 
 function computeVersionHash(str: string): string {
   let h = 2166136261;
@@ -404,9 +404,9 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       left: auto;
       right: 18px;
       transform: translate3d(0, -8px, 0);
-      opacity: 0.9;
     }
     body.mode-photos.ambient .planes-pill.has-plane {
+      opacity: 0.9;
       transform: translate3d(0, 0, 0);
     }
     .ambient-right.no-pin .loc-pin-icon { display: none; }

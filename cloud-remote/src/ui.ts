@@ -714,7 +714,12 @@ function navKey(key) {
 async function goHome() {
   showToast("Returning to Onn Home…");
   const r = await sendCmd("smart_home", {}, true);
-  if (!r.ok) showToast(r.error || "Home failed", true);
+  if (!r.ok) {
+    showToast(r.error || "Home failed", true);
+    return;
+  }
+  // If TV Freedom is already on screen in full-screen Frame mode, wake the app dock cleanly
+  setTimeout(() => sendCmd("a11y_key", { key: "DPAD_LEFT" }, true), 180);
 }
 
 let powerBusyUntil = 0;
