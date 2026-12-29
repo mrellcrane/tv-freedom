@@ -16,7 +16,7 @@ import { LIVE_EARTH_VIEWS, MOOD_LANDSCAPES, MUSEUM_ARTWORKS } from "./backdrops"
 import { CURATED_WALLPAPERS } from "./wallpapers";
 
 /** Update this timestamp whenever deploying a new TV Home UI (version hash updates automatically). */
-export const TV_HOME_UPDATED = "Dec 28, 7:10 PM";
+export const TV_HOME_UPDATED = "Dec 28, 7:15 PM";
 
 function computeVersionHash(str: string): string {
   let h = 2166136261;
@@ -1932,10 +1932,13 @@ async function resolvePhotoPlaceForItem(item) {
   photoPlaceInFlight[base] = true;
   try {
     const sep = PHOTO_META_URL.includes("?") ? "&" : "?";
-    const resp = await fetch(PHOTO_META_URL + sep + "u=" + encodeURIComponent(base), { cache: "default" });
+    const resp = await fetch(PHOTO_META_URL + sep + "u=" + encodeURIComponent(base), { cache: "no-store" });
     if (resp.ok) {
       const data = await resp.json();
-      photoPlaceCache[base] = data && typeof data.place === "string" ? data.place.trim() : "";
+      const place = data && typeof data.place === "string" ? data.place.trim() : "";
+      if (place || !(data && data.retry)) {
+        photoPlaceCache[base] = place;
+      }
       if (currentPhotoMeta && currentPhotoMeta.base === base) {
         updatePhotoLocation(currentPhotoMeta);
       }

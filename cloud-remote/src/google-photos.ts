@@ -337,48 +337,114 @@ function formatNominatimPlace(addr: Record<string, string | undefined>): string 
   return locality || region || "";
 }
 
+export interface PhotoPlaceResult {
+  place: string;
+  /** "ok" | "no-gps" | "img-http-NNN" | "geo-failed" | "invalid" | "error" */
+  reason: string;
+  /** True when the failure is transient and the TV should retry later */
+  retry: boolean;
+}
+
+function formatPhotonPlace(props: Record<string, string | undefined>): string {
+  const locality = props.city || props.town || props.village || props.locality || props.district || props.county || props.state || "";
+  const cc = (props.countrycode || "").toUpperCase();
+  let region = "";
+  if ((cc === "US" || cc === "CA") && props.state) {
+    region = US_CA_ABBR[props.state] || props.state;
+  } else if (props.country) {
+    region = props.country;
+  }
+  if (locality && region && locality.toLowerCase() !== region.toLowerCase()) return `${locality}, ${region}`;
+  return locality || region || "";
+}
+
+const US_CA_ABBR: Record<string, string> = {
+  Alabama: "AL", Alaska: "AK", Arizona: "AZ", Arkansas: "AR", California: "CA", Colorado: "CO",
+  Connecticut: "CT", Delaware: "DE", Florida: "FL", Georgia: "GA", Hawaii: "HI", Idaho: "ID",
+  Illinois: "IL", Indiana: "IN", Iowa: "IA", Kansas: "KS", Kentucky: "KY", Louisiana: "LA",
+  Maine: "ME", Maryland: "MD", Massachusetts: "MA", Michigan: "MI", Minnesota: "MN",
+  Mississippi: "MS", Missouri: "MO", Montana: "MT", Nebraska: "NE", Nevada: "NV",
+  "New Hampshire": "NH", "New Jersey": "NJ", "New Mexico": "NM", "New York": "NY",
+  "North Carolina": "NC", "North Dakota": "ND", Ohio: "OH", Oklahoma: "OK", Oregon: "OR",
+  Pennsylvania: "PA", "Rhode Island": "RI", "South Carolina": "SC", "South Dakota": "SD",
+  Tennessee: "TN", Texas: "TX", Utah: "UT", Vermont: "VT", Virginia: "VA", Washington: "WA",
+  "West Virginia": "WV", Wisconsin: "WI", Wyoming: "WY", "District of Columbia": "DC",
+  "British Columbia": "BC", Alberta: "AB", Ontario: "ON", Quebec: "QC", Manitoba: "MB",
+  Saskatchewan: "SK", "Nova Scotia": "NS", "New Brunswick": "NB",
+};
+
+async function reverseGeocode(lat: number, lon: number): Promise<string> {
+  const latQ = lat.toFixed(2);
+  const lonQ = lon.toFixed(2);
+  const ua = "TVFreedom/1.0 (personal TV home screen; https://github.com/mrellcrane/tv-freedom)";
+
+  // 1. OpenStreetMap Nominatim
+  try {
+    const r = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latQ}&lon=${lonQ}&zoom=14&accept-language=en`,
+      { headers: { "User-Agent": ua, Referer: "https://tv-freedom-remote.ellcrane.workers.dev/" }, cf: { cacheTtl: 86400 * 30, cacheEverything: true } }
+    );
+    if (r.ok) {
+      const j = (await r.json()) as { address?: Record<string, string | undefined> };
+      if (j.address) {
+        const p = formatNominatimPlace(j.address);
+        if (p) return p;
+      }
+    }
+  } catch {
+    // fall through to Photon
+  }
+
+  // 2. Komoot Photon (OSM-based) fallback
+  try {
+    const r = await fetch(`https://photon.komoot.io/reverse?lat=${latQ}&lon=${lonQ}&lang=en`, {
+      headers: { "User-Agent": ua },
+      cf: { cacheTtl: 86400 * 30, cacheEverything: true },
+    });
+    if (r.ok) {
+      const j = (await r.json()) as { features?: Array<{ properties?: Record<string, string | undefined> }> };
+      const props = j.features && j.features[0] && j.features[0].properties;
+      if (props) {
+        const p = formatPhotonPlace(props);
+        if (p) return p;
+      }
+    }
+  } catch {
+    // give up
+  }
+  return "";
+}
+
 /**
  * Fetches the first 64 KB of a Google Photo original download, parses EXIF GPS coordinates,
  * and reverse-geocodes them into a clean human-readable place name (e.g., "Seattle, WA").
  */
-export async function resolvePhotoPlace(baseUrl: string): Promise<string> {
+export async function resolvePhotoPlace(baseUrl: string): Promise<PhotoPlaceResult> {
   const clean = baseUrl.trim();
-  if (!isValidGooglePhotoBase(clean)) return "";
+  if (!isValidGooglePhotoBase(clean)) return { place: "", reason: "invalid", retry: false };
 
   try {
+    // NOTE: no cacheEverything here — edge-caching a Range request can return a full multi-MB file
     const imgResp = await fetch(`${clean}=d`, {
       redirect: "follow",
       headers: {
-        Range: "bytes=0-65535",
+        Range: "bytes=0-131071",
         "User-Agent": "curl/8.5.0",
       },
-      cf: { cacheTtl: 86400 * 14, cacheEverything: true },
     });
-    if (!imgResp.ok && imgResp.status !== 206) return "";
+    if (!imgResp.ok && imgResp.status !== 206) {
+      return { place: "", reason: `img-http-${imgResp.status}`, retry: true };
+    }
 
-    const buf = new Uint8Array(await imgResp.arrayBuffer());
+    const full = new Uint8Array(await imgResp.arrayBuffer());
+    const buf = full.length > 131072 ? full.subarray(0, 131072) : full;
     const gps = parseExifGps(buf);
-    if (!gps) return "";
+    if (!gps) return { place: "", reason: "no-gps", retry: false };
 
-    // Round to ~1.1 km precision (2 decimal places) so nearby photos share Cloudflare's edge cache
-    const latQ = gps.lat.toFixed(2);
-    const lonQ = gps.lon.toFixed(2);
-    const geoUrl =
-      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latQ}&lon=${lonQ}` +
-      `&zoom=14&accept-language=en`;
-
-    const geoResp = await fetch(geoUrl, {
-      headers: {
-        "User-Agent": "TVFreedom/1.0 (https://github.com/mrellcrane/tv-freedom)",
-      },
-      cf: { cacheTtl: 86400 * 30, cacheEverything: true },
-    });
-    if (!geoResp.ok) return "";
-
-    const geoJson = (await geoResp.json()) as { address?: Record<string, string | undefined> };
-    if (!geoJson.address) return "";
-    return formatNominatimPlace(geoJson.address);
-  } catch {
-    return "";
+    const place = await reverseGeocode(gps.lat, gps.lon);
+    if (!place) return { place: "", reason: "geo-failed", retry: true };
+    return { place, reason: "ok", retry: false };
+  } catch (err) {
+    return { place: "", reason: "error: " + (err instanceof Error ? err.message : String(err)), retry: true };
   }
 }

@@ -108,6 +108,14 @@ export default {
         }
       }
       if (!authed) {
+        const auth = request.headers.get("Authorization") || "";
+        if (auth.startsWith("Bearer ")) {
+          const tok = auth.slice(7).trim();
+          if (tok && env.DIAG_TOKEN) authed = await timingSafeEqualStr(tok, env.DIAG_TOKEN);
+          if (!authed && tok && env.REMOTE_PASSWORD) authed = await timingSafeEqualStr(tok, env.REMOTE_PASSWORD);
+        }
+      }
+      if (!authed) {
         return Response.json(
           { ok: false, error: "Unauthorized" },
           {
@@ -152,6 +160,14 @@ export default {
         }
       }
       if (!authed) {
+        const auth = request.headers.get("Authorization") || "";
+        if (auth.startsWith("Bearer ")) {
+          const tok = auth.slice(7).trim();
+          if (tok && env.DIAG_TOKEN) authed = await timingSafeEqualStr(tok, env.DIAG_TOKEN);
+          if (!authed && tok && env.REMOTE_PASSWORD) authed = await timingSafeEqualStr(tok, env.REMOTE_PASSWORD);
+        }
+      }
+      if (!authed) {
         return Response.json(
           { ok: false, error: "Unauthorized" },
           {
@@ -165,12 +181,12 @@ export default {
       }
 
       const base = url.searchParams.get("u") || "";
-      const place = await resolvePhotoPlace(base);
+      const result = await resolvePhotoPlace(base);
       return Response.json(
-        { ok: true, place },
+        { ok: true, place: result.place, reason: result.reason, retry: result.retry },
         {
           headers: {
-            "Cache-Control": "private, max-age=86400",
+            "Cache-Control": result.retry ? "no-store" : "private, max-age=86400",
             "X-Content-Type-Options": "nosniff",
             "Access-Control-Allow-Origin": "https://tv-freedom.local",
           },
