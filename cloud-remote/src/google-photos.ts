@@ -25,6 +25,10 @@ export interface PersonalPhotosFeed {
   configured: boolean;
   albumTitle: string;
   count: number;
+  totalReported?: number;
+  pagesFetched?: number;
+  truncated?: boolean;
+  paginationError?: string;
   items: PersonalPhotoItem[];
   updatedAt: string;
   error?: string;
@@ -35,6 +39,11 @@ const GOOGLE_PHOTOS_URL_RE =
 const LH3_BASE_RE = /^https:\/\/lh3\.googleusercontent\.com\/pw\/[A-Za-z0-9_-]{16,260}$/;
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MAX_PHOTOS = 10000;
+const MAX_PAGES = 40; // Initial HTML + up to 39 snAcKc RPC calls (stays safely under CF Workers 50-subrequest limit)
+const FEED_CACHE_TTL_MS = 10 * 60 * 1000;
+
+const feedCache = new Map<string, { expiresAt: number; feed: PersonalPhotosFeed }>();
 
 export function isValidGooglePhotosUrl(raw: string): boolean {
   return GOOGLE_PHOTOS_URL_RE.test(raw.trim());
@@ -69,7 +78,52 @@ function formatPhotoDate(utcMs: number, tzOffsetMs: number): string {
   return `${mon} ${day}, ${yr}`;
 }
 
-function extractItemsFromInitData(html: string, albumTitle: string): PersonalPhotoItem[] {
+function appendItemsFromList(
+  list: unknown[],
+  albumTitle: string,
+  seen: Set<string>,
+  out: PersonalPhotoItem[]
+): number {
+  let added = 0;
+  for (const entry of list) {
+    if (out.length >= MAX_PHOTOS) break;
+    if (!Array.isArray(entry) || !Array.isArray(entry[1])) continue;
+    const media = entry[1] as unknown[];
+    const base = typeof media[0] === "string" ? media[0] : "";
+    const w = Number(media[1]);
+    const h = Number(media[2]);
+    if (!isValidGooglePhotoBase(base) || seen.has(base) || !Number.isFinite(w) || !Number.isFinite(h) || w < 300 || h < 300) {
+      continue;
+    }
+    seen.add(base);
+    const portrait = h > w;
+    const sizedUrl = portrait ? `${base}=w1600-h1440` : `${base}=w2560-h1440`;
+    const ts = typeof entry[2] === "number" ? entry[2] : NaN;
+    const tz = typeof entry[4] === "number" ? entry[4] : 0;
+    out.push({
+      url: sizedUrl,
+      base,
+      width: w,
+      height: h,
+      portrait,
+      dateLabel: formatPhotoDate(ts, tz),
+      location: albumTitle,
+    });
+    added++;
+  }
+  return added;
+}
+
+interface InitDataResult {
+  items: PersonalPhotoItem[];
+  seen: Set<string>;
+  nextPageToken: string;
+  albumMediaKey: string;
+  authKey: string;
+  totalReported?: number;
+}
+
+function extractItemsFromInitData(html: string, albumTitle: string): InitDataResult {
   const items: PersonalPhotoItem[] = [];
   const seen = new Set<string>();
   const blockRe = /AF_initDataCallback\(\{key:\s*'([^']+)'[\s\S]*?data:([\s\S]*?),\s*sideChannel:/g;
@@ -79,42 +133,140 @@ function extractItemsFromInitData(html: string, albumTitle: string): PersonalPho
     try {
       const parsed = JSON.parse(m[2]) as unknown[];
       if (!Array.isArray(parsed)) continue;
-      const list = parsed.find((x) => Array.isArray(x) && x.length > 0 && Array.isArray((x as unknown[])[0]));
+      const list =
+        Array.isArray(parsed[1]) && parsed[1].length > 0 && Array.isArray((parsed[1] as unknown[])[0])
+          ? (parsed[1] as unknown[])
+          : (parsed.find((x) => Array.isArray(x) && x.length > 0 && Array.isArray((x as unknown[])[0])) as
+              | unknown[]
+              | undefined);
       if (!Array.isArray(list)) continue;
-      for (const entry of list) {
-        if (!Array.isArray(entry) || !Array.isArray(entry[1])) continue;
-        const media = entry[1] as unknown[];
-        const base = typeof media[0] === "string" ? media[0] : "";
-        const w = Number(media[1]);
-        const h = Number(media[2]);
-        if (!isValidGooglePhotoBase(base) || seen.has(base) || !Number.isFinite(w) || !Number.isFinite(h) || w < 300 || h < 300) {
-          continue;
-        }
-        seen.add(base);
-        const portrait = h > w;
-        const sizedUrl = portrait ? `${base}=w1600-h1440` : `${base}=w2560-h1440`;
-        const ts = typeof entry[2] === "number" ? entry[2] : NaN;
-        const tz = typeof entry[4] === "number" ? entry[4] : 0;
-        items.push({
-          url: sizedUrl,
-          base,
-          width: w,
-          height: h,
-          portrait,
-          dateLabel: formatPhotoDate(ts, tz),
-          location: albumTitle,
-        });
-        if (items.length >= 400) break;
+      appendItemsFromList(list, albumTitle, seen, items);
+      if (items.length > 0) {
+        const nextPageToken = typeof parsed[2] === "string" ? parsed[2].trim() : "";
+        const albumMeta = Array.isArray(parsed[3]) ? (parsed[3] as unknown[]) : null;
+        const albumMediaKey = albumMeta && typeof albumMeta[0] === "string" ? albumMeta[0].trim() : "";
+        const authKey = albumMeta && typeof albumMeta[19] === "string" ? albumMeta[19].trim() : "";
+        const totalReported =
+          albumMeta && typeof albumMeta[21] === "number" && Number.isFinite(albumMeta[21]) ? albumMeta[21] : undefined;
+        return { items, seen, nextPageToken, albumMediaKey, authKey, totalReported };
       }
-      if (items.length > 0) return items;
     } catch {
       // Fall through to next block or regex fallback
     }
   }
-  return items;
+  return { items, seen, nextPageToken: "", albumMediaKey: "", authKey: "" };
 }
 
-export async function getGooglePhotosFeed(albumUrl: string): Promise<PersonalPhotosFeed> {
+interface WizData {
+  fSid: string;
+  bl: string;
+  at: string;
+}
+
+function extractWizData(html: string): WizData {
+  const fSid = (html.match(/"FdrFJe"\s*:\s*"([^"]+)"/) || [])[1] || "";
+  const bl = (html.match(/"cfb2h"\s*:\s*"([^"]+)"/) || [])[1] || "";
+  const at = (html.match(/"SNlM0e"\s*:\s*"([^"]+)"/) || [])[1] || "";
+  return { fSid, bl, at };
+}
+
+function extractCookieHeader(headers: Headers): string {
+  const rawList: string[] = [];
+  const getSetCookie = (headers as unknown as { getSetCookie?: () => string[] }).getSetCookie;
+  if (typeof getSetCookie === "function") {
+    rawList.push(...getSetCookie.call(headers));
+  } else {
+    const single = headers.get("set-cookie");
+    if (single) rawList.push(single);
+  }
+  const pairs: string[] = [];
+  for (const raw of rawList) {
+    const pair = raw.split(";")[0]?.trim();
+    if (pair && pair.includes("=")) pairs.push(pair);
+  }
+  return pairs.join("; ");
+}
+
+function parseBatchExecutePayload(text: string, rpcId: string): unknown[] | null {
+  const cleaned = text.replace(/^\)\]\}'\s*/, "");
+  const lines = cleaned.split("\n");
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("[") || !trimmed.includes("wrb.fr")) continue;
+    try {
+      const frames = JSON.parse(trimmed) as unknown[];
+      if (!Array.isArray(frames)) continue;
+      for (const frame of frames) {
+        if (
+          Array.isArray(frame) &&
+          frame[0] === "wrb.fr" &&
+          frame[1] === rpcId &&
+          typeof frame[2] === "string" &&
+          frame[2].length > 0
+        ) {
+          const inner = JSON.parse(frame[2]) as unknown;
+          if (Array.isArray(inner)) return inner;
+        }
+      }
+    } catch {
+      // continue scanning lines
+    }
+  }
+  return null;
+}
+
+async function fetchAlbumPage(
+  albumMediaKey: string,
+  pageToken: string,
+  authKey: string,
+  wiz: WizData,
+  cookieHeader: string,
+  reqId: number
+): Promise<{ data: unknown[] | null; error?: string }> {
+  const params = new URLSearchParams({
+    rpcids: "snAcKc",
+    "source-path": `/share/${albumMediaKey}`,
+    hl: "en",
+    rt: "c",
+    _reqid: String(reqId),
+  });
+  if (wiz.fSid) params.set("f.sid", wiz.fSid);
+  if (wiz.bl) params.set("bl", wiz.bl);
+
+  const endpoint = `https://photos.google.com/_/PhotosUi/data/batchexecute?${params.toString()}`;
+  const rpcPayload = JSON.stringify([albumMediaKey, pageToken, null, authKey || null]);
+  const fReq = JSON.stringify([[["snAcKc", rpcPayload, null, "generic"]]]);
+  const bodyParams = new URLSearchParams({ "f.req": fReq });
+  if (wiz.at) bodyParams.set("at", wiz.at);
+
+  const headers: Record<string, string> = {
+    "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+    Origin: "https://photos.google.com",
+    Referer: `https://photos.google.com/share/${albumMediaKey}${authKey ? `?key=${encodeURIComponent(authKey)}` : ""}`,
+    "User-Agent":
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept-Language": "en-US,en;q=0.9",
+  };
+  if (cookieHeader) headers.Cookie = cookieHeader;
+
+  const resp = await fetch(endpoint, {
+    method: "POST",
+    headers,
+    body: bodyParams.toString(),
+  });
+  if (!resp.ok) {
+    return { data: null, error: `batchexecute HTTP ${resp.status}` };
+  }
+
+  const text = await resp.text();
+  const payload = parseBatchExecutePayload(text, "snAcKc");
+  if (!payload) {
+    return { data: null, error: "No snAcKc payload in batchexecute response" };
+  }
+  return { data: payload };
+}
+
+export async function getGooglePhotosFeed(albumUrl: string, forceRefresh = false): Promise<PersonalPhotosFeed> {
   const nowIso = new Date().toISOString();
   const cleanUrl = albumUrl.trim();
   if (!cleanUrl) {
@@ -132,15 +284,22 @@ export async function getGooglePhotosFeed(albumUrl: string): Promise<PersonalPho
     };
   }
 
+  if (!forceRefresh) {
+    const cached = feedCache.get(cleanUrl);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.feed;
+    }
+  }
+
   try {
-    // Minimal non-browser UA ensures Firebase Dynamic Links redirects cleanly via HTTP 302
+    // Minimal non-browser UA ensures Firebase Dynamic Links redirects cleanly via HTTP 302.
+    // Do not edge-cache the HTML so nextPageToken, f.sid, and cookies stay synchronized for batchexecute.
     const resp = await fetch(cleanUrl, {
       redirect: "follow",
       headers: {
         "User-Agent": "curl/8.5.0",
         "Accept-Language": "en-US,en;q=0.9",
       },
-      cf: { cacheTtl: 1800, cacheEverything: true },
     });
 
     if (!resp.ok) {
@@ -159,13 +318,62 @@ export async function getGooglePhotosFeed(albumUrl: string): Promise<PersonalPho
     const titleMatch = html.match(/<meta\s+property="og:title"\s+content="([^"]+)"/i);
     const albumTitle = titleMatch ? cleanAlbumTitle(titleMatch[1]) : "My Photos";
 
-    // Primary structured parser (extracts exact photo capture date + timezone offset)
-    let items = extractItemsFromInitData(html, albumTitle);
+    // Primary structured parser (extracts exact photo capture date + timezone offset + pagination token)
+    const init = extractItemsFromInitData(html, albumTitle);
+    const items = init.items;
+    const seen = init.seen;
+    let nextPageToken = init.nextPageToken;
+    let albumMediaKey = init.albumMediaKey;
+    let authKey = init.authKey;
+    let totalReported = init.totalReported;
+    let pagesFetched = items.length > 0 ? 1 : 0;
+    let paginationError: string | undefined;
+
+    // Fallback to redirected share URL if albumMediaKey/authKey weren't in parsed[3]
+    try {
+      const finalUrl = new URL(resp.url);
+      const pathMatch = finalUrl.pathname.match(/\/share\/([^/?#]+)/);
+      if (!albumMediaKey && pathMatch) albumMediaKey = decodeURIComponent(pathMatch[1]);
+      if (!authKey) authKey = finalUrl.searchParams.get("key") || "";
+    } catch {
+      // ignore URL parse error
+    }
+
+    // Follow Google Photos' batchexecute (snAcKc) pagination beyond the initial ~300 SSR items
+    if (nextPageToken && albumMediaKey) {
+      const wiz = extractWizData(html);
+      const cookieHeader = extractCookieHeader(resp.headers);
+      const seenTokens = new Set<string>();
+      let reqId = 100000 + Math.floor(Math.random() * 800000);
+
+      while (nextPageToken && pagesFetched < MAX_PAGES && items.length < MAX_PHOTOS) {
+        if (seenTokens.has(nextPageToken)) break;
+        seenTokens.add(nextPageToken);
+
+        const pageRes = await fetchAlbumPage(albumMediaKey, nextPageToken, authKey, wiz, cookieHeader, reqId);
+        reqId += 100000;
+        if (!pageRes.data) {
+          paginationError = pageRes.error || "Pagination failed";
+          break;
+        }
+
+        pagesFetched++;
+        const pageList = Array.isArray(pageRes.data[1]) ? (pageRes.data[1] as unknown[]) : null;
+        const added = pageList ? appendItemsFromList(pageList, albumTitle, seen, items) : 0;
+
+        if (totalReported === undefined && Array.isArray(pageRes.data[3])) {
+          const cnt = (pageRes.data[3] as unknown[])[21];
+          if (typeof cnt === "number" && Number.isFinite(cnt)) totalReported = cnt;
+        }
+
+        nextPageToken = typeof pageRes.data[2] === "string" ? pageRes.data[2].trim() : "";
+        if (added === 0) break;
+      }
+    }
 
     // Fallback regex parser in case Google Photos alters its AF_initDataCallback wrapper
     if (items.length === 0) {
       const re = /\["(https:\/\/lh3\.googleusercontent\.com\/pw\/[^"]+)",(\d+),(\d+)/g;
-      const seen = new Set<string>();
       let m: RegExpExecArray | null;
       while ((m = re.exec(html)) !== null) {
         const base = m[1];
@@ -186,18 +394,29 @@ export async function getGooglePhotosFeed(albumUrl: string): Promise<PersonalPho
           dateLabel: "",
           location: albumTitle,
         });
-        if (items.length >= 400) break;
+        if (items.length >= MAX_PHOTOS) break;
       }
+      if (items.length > 0) pagesFetched = 1;
     }
 
-    return {
+    const truncated = Boolean(nextPageToken && (pagesFetched >= MAX_PAGES || items.length >= MAX_PHOTOS));
+    const feed: PersonalPhotosFeed = {
       ok: true,
       configured: true,
       albumTitle,
       count: items.length,
+      ...(totalReported !== undefined ? { totalReported } : {}),
+      pagesFetched,
+      ...(truncated ? { truncated } : {}),
+      ...(paginationError ? { paginationError } : {}),
       items,
       updatedAt: nowIso,
     };
+
+    if (!paginationError && items.length > 0) {
+      feedCache.set(cleanUrl, { expiresAt: Date.now() + FEED_CACHE_TTL_MS, feed });
+    }
+    return feed;
   } catch (err) {
     return {
       ok: false,

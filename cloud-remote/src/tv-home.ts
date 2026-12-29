@@ -16,7 +16,7 @@ import { LIVE_EARTH_VIEWS, MOOD_LANDSCAPES, MUSEUM_ARTWORKS } from "./backdrops"
 import { CURATED_WALLPAPERS } from "./wallpapers";
 
 /** Update this timestamp whenever deploying a new TV Home UI (version hash updates automatically). */
-export const TV_HOME_UPDATED = "Dec 29, 8:15 AM";
+export const TV_HOME_UPDATED = "Dec 29, 8:28 AM";
 
 function computeVersionHash(str: string): string {
   let h = 2166136261;

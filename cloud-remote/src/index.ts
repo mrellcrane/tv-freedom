@@ -139,7 +139,8 @@ export default {
       } catch {
         // ignore
       }
-      const feed = await getGooglePhotosFeed(albumUrl);
+      const forceRefresh = url.searchParams.get("refresh") === "1";
+      const feed = await getGooglePhotosFeed(albumUrl, forceRefresh);
       return Response.json(feed, {
         headers: {
           "Cache-Control": "no-store",
