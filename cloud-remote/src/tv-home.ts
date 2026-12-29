@@ -17,7 +17,7 @@
 import { CURATED_WALLPAPERS } from "./wallpapers";
 
 /** Update this timestamp whenever deploying a new TV Home UI (version hash updates automatically). */
-export const TV_HOME_UPDATED = "Dec 28, 5:50 PM";
+export const TV_HOME_UPDATED = "Dec 28, 5:53 PM";
 
 function computeVersionHash(str: string): string {
   let h = 2166136261;
@@ -482,17 +482,25 @@ const RAW_TV_HOME_HTML = `<!doctype html>
         0 0 22px rgba(var(--glow-rgb), 0.50);
     }
 
+    .photo-meta {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2px;
+      min-width: 0;
+      flex: 1 1 auto;
+      text-align: right;
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.92);
+    }
     .photo-location {
       display: inline-flex;
       align-items: center;
       justify-content: flex-end;
       gap: 5px;
-      min-width: 0;
-      flex: 1 1 auto;
+      max-width: 100%;
       font-size: 11.5px;
       font-weight: 500;
-      color: rgba(248, 250, 252, 0.86);
-      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.92);
+      color: rgba(248, 250, 252, 0.88);
       overflow: hidden;
     }
     .photo-location svg {
@@ -508,6 +516,12 @@ const RAW_TV_HOME_HTML = `<!doctype html>
     }
     .photo-location.empty {
       visibility: hidden;
+    }
+    .ver-tag {
+      font-size: 10px;
+      font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+      color: rgba(203, 213, 225, 0.72);
+      white-space: nowrap;
     }
 
     /* Ambient Photo Frame HUD (visible only in body.ambient) */
@@ -736,9 +750,12 @@ const RAW_TV_HOME_HTML = `<!doctype html>
             Status
           </div>
         </div>
-        <div id="photoLocation" class="photo-location empty">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-          <span id="photoLocationText" class="photo-location-text"></span>
+        <div class="photo-meta">
+          <div id="photoLocation" class="photo-location empty">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+            <span id="photoLocationText" class="photo-location-text"></span>
+          </div>
+          <div id="verTag" class="ver-tag">__TV_HOME_VER__ · __TV_HOME_UPDATED__</div>
         </div>
       </div>
     </div>
