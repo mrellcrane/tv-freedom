@@ -120,4 +120,15 @@ This file records verified device details, network baseline info, settings chang
   - Inside **TV Freedom → Status & Setup**, tap **Pause Home Override** to temporarily return to stock Google TV, OR disable `TV Freedom` under `Settings → System → Accessibility → Services`.
   - To re-enable Projectivy instead: enable **Projectivy Launcher** under `Settings → System → Accessibility → Services`.
 - **Final Security Step (Turn off Developer options / Wireless debugging):**
-  - On the Onn: click **TV Settings** (bottom bar of TV Freedom) → **System → Developer options → Enable developer options → OFF**.
+  - On the Onn: click **Settings** (bottom bar of TV Freedom) → **System → Developer options → Enable developer options → OFF**.
+
+### Post-Step-6 Upgrade: APK `v0.2.0` & Projectivy-Style Wallpapers (Dec 28, 2026)
+- **Installed:** **TV Freedom `v0.2.0`** (`com.tvfreedom.testapp`, GitHub Actions run `52423594742`, commit `0bf9837`):
+  - **On-demand TV screenshots (VERIFIED):** Android 14 `AccessibilityService.takeScreenshot()` (`android:canTakeScreenshot="true"`) exposed via authenticated read-only `GET /api/screenshot` (`Bearer $TV_FREEDOM_REMOTE_PASSWORD` or iPhone session cookie). Verified capturing live `1280×720` (`94 KB`) JPEG from the Onn over Cloudflare without saving anything to disk.
+  - **Live diagnostics & logs (VERIFIED):** Authenticated read-only `GET /api/diag` (`Bearer $TV_FREEDOM_REMOTE_PASSWORD`) + live logs viewer inside iPhone Web Remote → Settings.
+  - **iPhone keyboard typing:** Android 14 `AccessibilityService` InputMethod (`flagInputMethodEditor`) + `ACTION_SET_TEXT` fallback wired to `type_text`, `text_backspace`, `text_clear` and the **Type on TV…** bar on the iPhone remote *(needs per-app verification in Jellyfin, YouTube, Spotify)*.
+  - **Wallpaper disk cache:** WebView changed from `LOAD_NO_CACHE` to `LOAD_DEFAULT` so shuffling landscape photos cache locally on the Onn.
+- **Cloud TV Home Screen (`v-71080767`, verified via live screenshot):**
+  - Projectivy-style floating glass layout with 30-second zero-delay preloaded crossfades through 40 16:9 landscapes (**14 live Bing Daily** via `/wallpapers.json` + **26 curated Chromecast/Unsplash** landscapes).
+  - Re-rotated `DEVICE_TOKEN` on Cloudflare + Onn cleanly during `v0.2.0` install.
+

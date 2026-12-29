@@ -67,11 +67,20 @@ Onn 4K Plus App (local agent + cached layout)
 - Multi-hour / overnight standby reliability (monitor during normal daily use).
 
 ### Cloud-Only Iteration Guide (For Remote / Mobile Antigravity Sessions)
-- **TV Home Screen UI:** Edit `cloud-remote/src/tv-home.ts` and update `TV_HOME_UPDATED` (the `TV_HOME_VERSION` hash updates automatically).
+- **TV Home Screen UI:** Edit `cloud-remote/src/tv-home.ts` (and `cloud-remote/src/wallpapers.ts`) and update `TV_HOME_UPDATED` (the `TV_HOME_VERSION` hash updates automatically).
 - **iPhone Web Remote UI:** Edit `cloud-remote/src/ui.ts`.
-- **Live Status, Logs & Screenshots (Read-Only):**
-  - Check live Onn status, active `tvHomeVersion`, and recent logs via `curl -sS -H "Authorization: Bearer $TV_FREEDOM_REMOTE_PASSWORD" https://tv-freedom-remote.ellcrane.workers.dev/api/diag`
-  - Grab an on-demand live TV screenshot JPEG (requires Onn APK v0.2.0+) via `curl -sS -H "Authorization: Bearer $TV_FREEDOM_REMOTE_PASSWORD" https://tv-freedom-remote.ellcrane.workers.dev/api/screenshot -o /tmp/tv.jpg` (uses Antigravity's secure HTTP credential — never print or commit the password).
+- **Self-Service Debugging, Live Logs & Live TV Screenshots (VERIFIED WORKING on Onn APK v0.2.0+):**
+  - `TV_FREEDOM_REMOTE_PASSWORD` is saved as a Global Antigravity `http_secret` (`Bearer`, scoped to `tv-freedom-remote.ellcrane.workers.dev`) — **never print, echo, or commit it**.
+  - **Grab a live TV screenshot** (captures the real composited 1280×720 JPEG from the 65" TV on demand via Android 14 `AccessibilityService.takeScreenshot()`; respects DRM `FLAG_SECURE`; never stored on disk):
+    ```bash
+    curl -sS -H "Authorization: Bearer $TV_FREEDOM_REMOTE_PASSWORD" https://tv-freedom-remote.ellcrane.workers.dev/api/screenshot -o /tmp/tv.jpg
+    ```
+    Then inspect `/tmp/tv.jpg` directly with `view_file` to visually verify layout, wallpapers, focus rings, contrast, and modals!
+  - **Read live Onn status, active `tvHomeVersion`, and recent logs:**
+    ```bash
+    curl -sS -H "Authorization: Bearer $TV_FREEDOM_REMOTE_PASSWORD" https://tv-freedom-remote.ellcrane.workers.dev/api/diag
+    ```
+  - **Use these proactively** whenever debugging issues or verifying a TV UI deploy — wait ~25s after a Cloudflare Workers deploy, confirm `heartbeat.tvHomeVersion === tvHomeVersionDeployed` via `/api/diag`, and grab `/api/screenshot` to visually inspect the result yourself instead of asking the user to take photos of the TV!
 - **Verify & Ship:** Run `cd cloud-remote && npm run typecheck`, commit, and push to `main` (or merge PR to `main`). `.github/workflows/deploy-cloud-remote.yml` automatically deploys to Cloudflare Workers (~15s), and the Onn 4K Plus detects the new `TV_HOME_VERSION`, caches `/tv-home` locally for offline use, and hot-reloads the 65" TV automatically within ~25s — **no MacBook, no ADB, and no APK rebuild required**.
 - **Native Android changes (`test-app/`):** Rarely needed; only required for native Android/WebView bridge changes.
 
