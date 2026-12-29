@@ -1,23 +1,22 @@
 /**
  * Cloud-served, offline-cached 10-foot TV Home Screen for the Onn 4K Plus.
  *
- * 4 Selectable Display Modes (switchable from TV Home Screen OR iPhone Remote):
- *  1. Landscapes  — 2560x1440 Bing UHD + curated scenic photography (location-only caption)
- *  2. Museum Art  — 18 verified Art Institute of Chicago masterpieces in a gallery mat frame
- *  3. Live Earth  — Real-time NOAA GOES-18 & GOES-19 satellite views of Planet Earth from orbit
- *  4. Living Sky  — Real-weather & time-of-day reactive photography + subtle animated atmosphere
- *
- * Plus:
- *  - Bulletproof off-DOM preloaded monotonic z-index crossfades (zero black flash)
- *  - Auto-entering Ambient Photo Frame mode (60s idle, Back, Up from top row, or Frame button)
- *  - Minimal edge-cached local weather + Dynamic brand-colored focus glow
+ * Adaptive Dual-Layout Engine:
+ *  - Normal Display Modes (Landscapes, Museum Gallery, Live Earth, Living Weather):
+ *      Full-bleed 65" background behind floating top clock/weather/radar & lower glass app shelf.
+ *  - My Google Photos Mode (`mode === "photos"`):
+ *      Asymmetric Split-Canvas Layout — Left Glass Dock (~30%) for clock, weather, apps, HDMI inputs,
+ *      live flight radar & controls, paired with a 100% unobstructed Right Photo Showcase (~70%)
+ *      with real EXIF GPS location & capture date cleanly stamped on the photo.
+ *  - Ambient Photo Frame Mode (all modes):
+ *      Smoothly hides controls (or slides Left Dock away & expands Showcase edge-to-edge) for pure 65" art/photos.
  */
 
 import { LIVE_EARTH_VIEWS, MOOD_LANDSCAPES, MUSEUM_ARTWORKS } from "./backdrops";
 import { CURATED_WALLPAPERS } from "./wallpapers";
 
 /** Update this timestamp whenever deploying a new TV Home UI (version hash updates automatically). */
-export const TV_HOME_UPDATED = "Dec 28, 6:45 PM";
+export const TV_HOME_UPDATED = "Dec 28, 7:05 PM";
 
 function computeVersionHash(str: string): string {
   let h = 2166136261;
@@ -46,12 +45,15 @@ const RAW_TV_HOME_HTML = `<!doctype html>
   <style>
     :root {
       --text: #f8fafc;
-      --muted: rgba(226, 232, 240, 0.76);
+      --muted: rgba(203, 213, 225, 0.78);
       --focus-ring: rgba(255, 255, 255, 0.96);
       --glow-rgb: 139, 92, 246;
-      --glass: rgba(10, 15, 28, 0.52);
-      --glass-strong: rgba(15, 23, 42, 0.80);
+      --glass: rgba(10, 15, 28, 0.56);
+      --glass-strong: rgba(14, 22, 40, 0.84);
       --glass-border: rgba(255, 255, 255, 0.16);
+      --dock-bg: rgba(9, 14, 26, 0.74);
+      --card-bg: rgba(17, 25, 44, 0.62);
+      --card-focus: rgba(24, 36, 62, 0.92);
     }
     * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
     html, body {
@@ -62,23 +64,91 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       overflow: hidden;
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Roboto", "Segoe UI", system-ui, sans-serif;
-      background: linear-gradient(135deg, #060a13 0%, #0f172a 52%, #111c33 100%);
+      background: #060a13;
       transition: background 0.6s ease;
     }
 
-    /* Museum Gallery wall backdrop */
-    body.mode-museum {
-      background: radial-gradient(ellipse at 50% 24%, #2b2620 0%, #171410 62%, #0b0a08 100%);
+    body.mode-museum { background: #14110e; }
+    body.mode-earth { background: #000000; }
+
+    /* Soft deeply blurred ambient color wash (shown behind Split View in My Photos mode) */
+    .ambient-wash {
+      position: fixed;
+      inset: -8%;
+      width: 116%;
+      height: 116%;
+      z-index: 0;
+      object-fit: cover;
+      filter: blur(44px) brightness(0.30) saturate(1.32);
+      opacity: 0;
+      transition: opacity 1.2s ease;
+      pointer-events: none;
+    }
+    body.layout-split .ambient-wash.ready {
+      opacity: 1;
+    }
+    body.ambient .ambient-wash {
+      opacity: 0 !important;
     }
 
-    /* Live Earth pure OLED deep space backdrop */
-    body.mode-earth {
+    /* ==================== SHARED SHOWCASE STAGE ==================== */
+    /* Default (Landscapes, Museum, Live Earth, Living Sky): Full-Bleed 65" edge-to-edge */
+    .showcase {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      border-radius: 0;
+      overflow: hidden;
+      background: linear-gradient(135deg, #090f1d 0%, #10192e 100%);
+      border: 0 solid rgba(255, 255, 255, 0.14);
+      box-shadow: none;
+      transition:
+        left 0.68s cubic-bezier(0.22, 1, 0.36, 1),
+        top 0.68s cubic-bezier(0.22, 1, 0.36, 1),
+        right 0.68s cubic-bezier(0.22, 1, 0.36, 1),
+        bottom 0.68s cubic-bezier(0.22, 1, 0.36, 1),
+        border-radius 0.68s ease,
+        border-width 0.68s ease,
+        border-color 0.68s ease,
+        box-shadow 0.68s ease;
+    }
+    /* Split View (ONLY in My Google Photos mode when not in full-screen Ambient Frame) */
+    body.layout-split:not(.ambient) .showcase {
+      top: 16px;
+      right: 18px;
+      bottom: 16px;
+      left: 306px;
+      border-radius: 20px;
+      border-width: 1.5px;
+      box-shadow: 0 20px 56px rgba(0, 0, 0, 0.62);
+    }
+
+    /* Museum Gallery Mat framing (Full-Bleed mode) */
+    body.mode-museum .showcase {
+      top: 14px;
+      right: 20px;
+      bottom: 14px;
+      left: 20px;
+      border: 12px solid #ece6da;
+      border-radius: 3px;
+      background: #171410;
+      box-shadow:
+        0 18px 54px rgba(0, 0, 0, 0.80),
+        0 0 0 1.5px rgba(20, 17, 13, 0.9);
+    }
+    body.mode-museum.ambient .showcase {
+      top: 22px;
+      right: 34px;
+      bottom: 22px;
+      left: 34px;
+      border-width: 15px;
+    }
+    body.mode-earth .showcase {
       background: #000000;
     }
 
-    /* Subtle starfield visible only in Live Earth mode */
     .space-stars {
-      position: fixed;
+      position: absolute;
       inset: 0;
       z-index: 0;
       pointer-events: none;
@@ -96,47 +166,24 @@ const RAW_TV_HOME_HTML = `<!doctype html>
         radial-gradient(1.3px 1.3px at 95% 82%, rgba(200,225,255,0.55), transparent),
         radial-gradient(1px 1px at 5% 48%, rgba(255,255,255,0.4), transparent);
     }
-    body.mode-earth .space-stars {
-      opacity: 1;
-    }
+    body.mode-earth .space-stars { opacity: 1; }
 
-    /* Full-bleed monotonically layered wallpaper stage (zero black flash) */
     .bg-stage {
-      position: fixed;
+      position: absolute;
       inset: 0;
-      z-index: 0;
+      z-index: 1;
       overflow: hidden;
-      background: transparent;
-      transition: inset 0.65s cubic-bezier(0.22, 1, 0.36, 1), border-width 0.65s ease, box-shadow 0.65s ease, border-radius 0.65s ease;
     }
-
-    /* Samsung Frame TV / Gallery Mat styling for Museum Art mode */
-    body.mode-museum .bg-stage {
-      inset: 14px 20px;
-      border: 9px solid #ece6da;
-      border-radius: 3px;
-      box-shadow:
-        0 14px 48px rgba(0, 0, 0, 0.78),
-        0 0 0 1.5px rgba(20, 17, 13, 0.85),
-        inset 0 0 22px rgba(0, 0, 0, 0.45);
-    }
-    body.mode-museum.ambient .bg-stage {
-      inset: 22px 34px;
-      border-width: 14px;
-    }
-    /* Subtle inner gallery shadow over artwork */
     .museum-bezel {
       position: absolute;
       inset: 0;
       z-index: 999999;
       pointer-events: none;
       opacity: 0;
-      box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.42), inset 0 2px 6px rgba(0, 0, 0, 0.35);
+      box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.44), inset 0 2px 6px rgba(0, 0, 0, 0.35);
       transition: opacity 0.6s ease;
     }
-    body.mode-museum .museum-bezel {
-      opacity: 1;
-    }
+    body.mode-museum .museum-bezel { opacity: 1; }
 
     .bg-slot {
       position: absolute;
@@ -160,9 +207,7 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       transform: translate3d(0, 0, 0) scale(1.06);
       display: none;
     }
-    .bg-slot.is-portrait .bg-blur {
-      display: block;
-    }
+    .bg-slot.is-portrait .bg-blur { display: block; }
     .bg-img {
       position: absolute;
       inset: 0;
@@ -174,214 +219,426 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       will-change: transform;
       backface-visibility: hidden;
       -webkit-backface-visibility: hidden;
-      transition: object-position 0.65s ease;
     }
     .bg-slot.is-portrait .bg-img {
       object-fit: contain;
-      padding: 10px 0 10px;
+      padding: 10px 0;
       filter: drop-shadow(0 16px 42px rgba(0, 0, 0, 0.72));
     }
     .bg-img.fit-contain {
       object-fit: contain;
-      padding: 8px 0 42px;
-    }
-    body.ambient .bg-img.fit-contain {
-      padding: 18px 0 24px;
+      padding: 18px;
     }
     .bg-img.drift {
-      animation: kenBurns 38s linear forwards;
+      animation: kenBurns 44s ease-in-out infinite alternate;
     }
     @keyframes kenBurns {
       from { transform: translate3d(0, 0, 0) scale(1.0); }
-      to { transform: translate3d(0, 0, 0) scale(1.042); }
+      to   { transform: translate3d(-0.8%, -0.6%, 0) scale(1.055); }
     }
 
-    /* Living Sky atmospheric weather canvas (active only in mode-living) */
     #weatherCanvas {
-      position: fixed;
+      position: absolute;
       inset: 0;
-      width: 100vw;
-      height: 100vh;
-      z-index: 1;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
       pointer-events: none;
       opacity: 0;
       transition: opacity 0.8s ease;
     }
-    body.mode-living #weatherCanvas {
-      opacity: 1;
-    }
+    body.mode-living #weatherCanvas { opacity: 1; }
 
-    /* Cinematic gradient scrim: vivid upper photo, crisp lower UI; lightens in Ambient mode */
-    .bg-scrim {
-      position: fixed;
+    /* Soft readability scrim inside Showcase */
+    .showcase-scrim {
+      position: absolute;
       inset: 0;
-      z-index: 1;
+      z-index: 3;
       pointer-events: none;
       background:
-        linear-gradient(
-          180deg,
-          rgba(4, 8, 18, 0.34) 0%,
-          rgba(4, 8, 18, 0.02) 24%,
-          rgba(4, 8, 18, 0.08) 46%,
-          rgba(4, 8, 18, 0.50) 72%,
-          rgba(4, 8, 18, 0.80) 100%
-        );
-      transition: opacity 0.85s ease;
+        linear-gradient(180deg, rgba(4, 8, 18, 0.42) 0%, rgba(4, 8, 18, 0.0) 24%),
+        linear-gradient(0deg, rgba(4, 8, 18, 0.80) 0%, rgba(4, 8, 18, 0.44) 30%, rgba(4, 8, 18, 0.0) 58%);
+      transition: opacity 0.7s ease, background 0.6s ease;
     }
-    body.mode-earth .bg-scrim {
-      background:
-        linear-gradient(
-          180deg,
-          rgba(0, 0, 0, 0.15) 0%,
-          rgba(0, 0, 0, 0.0) 35%,
-          rgba(0, 0, 0, 0.36) 72%,
-          rgba(0, 0, 0, 0.72) 100%
-        );
+    body.layout-split .showcase-scrim {
+      background: linear-gradient(0deg, rgba(4, 8, 18, 0.66) 0%, rgba(4, 8, 18, 0.22) 18%, rgba(4, 8, 18, 0) 36%);
     }
-    body.ambient .bg-scrim {
-      opacity: 0;
+    body.ambient .showcase-scrim {
+      background: linear-gradient(0deg, rgba(4, 8, 18, 0.64) 0%, rgba(4, 8, 18, 0.16) 24%, rgba(4, 8, 18, 0) 44%);
+    }
+    body.mode-earth:not(.ambient) .showcase-scrim {
+      background: linear-gradient(0deg, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.22) 28%, rgba(0, 0, 0, 0) 54%);
     }
 
-    /* Subtle edge vignette visible only in Ambient Photo Frame mode */
-    .ambient-scrim {
-      position: fixed;
-      inset: 0;
-      z-index: 1;
-      pointer-events: none;
-      opacity: 0;
-      background:
-        linear-gradient(
-          180deg,
-          rgba(4, 8, 18, 0.0) 0%,
-          rgba(4, 8, 18, 0.0) 64%,
-          rgba(4, 8, 18, 0.58) 100%
-        );
-      transition: opacity 0.85s ease;
-    }
-    body.mode-museum.ambient .ambient-scrim {
-      inset: 22px 34px;
-      margin: 14px;
-    }
-    body.ambient .ambient-scrim {
-      opacity: 1;
-    }
-
-    /* Soft dynamic brand-colored floor glow synced to focused card */
+    /* Subtle dynamic brand focus aura */
     .brand-aura {
       position: fixed;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      height: 44vh;
-      z-index: 1;
+      inset: 0;
+      z-index: 2;
       pointer-events: none;
       background: radial-gradient(
-        ellipse 60% 75% at 32% 100%,
-        rgba(var(--glow-rgb), 0.24) 0%,
-        rgba(var(--glow-rgb), 0.06) 46%,
+        ellipse 62% 44% at 38% 88%,
+        rgba(var(--glow-rgb), 0.20) 0%,
+        rgba(var(--glow-rgb), 0.06) 44%,
+        rgba(var(--glow-rgb), 0) 76%
+      );
+      transition: opacity 0.65s ease;
+    }
+    body.layout-split .brand-aura {
+      background: radial-gradient(
+        ellipse 42% 56% at 14% 40%,
+        rgba(var(--glow-rgb), 0.22) 0%,
+        rgba(var(--glow-rgb), 0.05) 48%,
         rgba(var(--glow-rgb), 0) 78%
       );
-      transition: opacity 0.7s ease;
     }
-    body.ambient .brand-aura {
-      opacity: 0;
-    }
+    body.ambient .brand-aura { opacity: 0; }
 
-    .screen {
-      position: relative;
-      z-index: 2;
-      width: 100%;
-      height: 100%;
-      padding: 24px 40px 20px;
+    /* ==================== ON-PHOTO LOCATION & DATE STAMP (Split View Google Photos) ==================== */
+    .photo-stamp-bar {
+      position: absolute;
+      left: 18px;
+      right: 18px;
+      bottom: 14px;
+      z-index: 5;
+      display: none;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      pointer-events: none;
+      transition: opacity 0.55s ease, transform 0.55s ease;
+    }
+    body.layout-split:not(.ambient) .photo-stamp-bar {
+      display: flex;
+    }
+    .photo-stamp {
       display: flex;
       flex-direction: column;
-      transition: opacity 0.75s cubic-bezier(0.22, 1, 0.36, 1), transform 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+      gap: 2px;
+      max-width: 68%;
+      text-shadow: 0 2px 14px rgba(0, 0, 0, 0.94), 0 1px 4px rgba(0, 0, 0, 0.92);
     }
-    body.mode-museum .screen {
-      padding: 32px 46px 28px;
+    .photo-stamp.empty {
+      visibility: hidden;
     }
-    body.ambient .screen {
-      opacity: 0;
-      transform: translate3d(0, 18px, 0);
-      pointer-events: none;
+    .photo-stamp-main {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      color: rgba(255, 255, 255, 0.96);
+    }
+    .photo-stamp-main svg {
+      width: 14px;
+      height: 14px;
+      flex: 0 0 auto;
+      color: #7dd3fc;
+      filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.85));
+    }
+    .photo-stamp-main.no-pin svg {
+      display: none;
+    }
+    .photo-stamp-text {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .photo-stamp-date {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: rgba(226, 232, 240, 0.86);
+      letter-spacing: 0.02em;
+    }
+    .photo-stamp-date:empty {
+      display: none;
+    }
+    .split-ver-tag {
+      font-size: 9.5px;
+      font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+      color: rgba(203, 213, 225, 0.72);
+      white-space: nowrap;
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.95);
     }
 
-    /* Minimal top bar */
-    .topbar {
+    /* ==================== FLOATING FLIGHT RADAR (Full-Bleed & Ambient Modes) ==================== */
+    .planes-pill {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translate3d(-50%, -8px, 0);
+      z-index: 6;
+      display: inline-flex;
+      align-items: center;
+      gap: 11px;
+      padding: 6px 15px 6px 8px;
+      border-radius: 20px;
+      background: rgba(8, 13, 24, 0.64);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.54);
+      opacity: 0;
+      pointer-events: none;
+      max-width: 58vw;
+      transition: opacity 0.5s ease, transform 0.5s cubic-bezier(0.22, 1, 0.36, 1), top 0.5s ease;
+    }
+    .planes-pill.has-plane {
+      opacity: 1;
+      transform: translate3d(-50%, 0, 0);
+    }
+    /* In Split View (non-ambient), the Flight Radar lives inside the Left Glass Dock instead! */
+    body.layout-split:not(.ambient) .planes-pill {
+      opacity: 0 !important;
+      transform: translate3d(-50%, -12px, 0) !important;
+    }
+    body.mode-museum .planes-pill { top: 28px; }
+    body.mode-museum.ambient .planes-pill { top: 40px; }
+
+    .radar-wrap {
+      width: 56px;
+      height: 56px;
+      flex: 0 0 56px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .radar-svg {
+      width: 56px;
+      height: 56px;
+      display: block;
+      filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.5));
+    }
+    .plane-text {
+      display: flex;
+      flex-direction: column;
+      gap: 1.5px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .plane-main {
+      font-size: 12px;
+      font-weight: 700;
+      color: rgba(248, 250, 252, 0.97);
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .plane-route {
+      font-size: 11px;
+      font-weight: 700;
+      color: #7dd3fc;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .plane-route:empty { display: none; }
+    .plane-sub {
+      font-size: 10px;
+      font-weight: 500;
+      color: rgba(226, 232, 240, 0.86);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .plane-meta {
+      font-size: 9.5px;
+      font-weight: 500;
+      color: rgba(148, 163, 184, 0.85);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* ==================== AMBIENT FULL-SCREEN HUD (All Modes) ==================== */
+    .ambient-hud {
+      position: fixed;
+      left: 42px;
+      right: 42px;
+      bottom: 28px;
+      z-index: 6;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 24px;
+      opacity: 0;
+      transform: translate3d(0, 12px, 0);
+      pointer-events: none;
+      transition: opacity 0.8s ease, transform 0.8s ease;
+    }
+    body.mode-museum.ambient .ambient-hud {
+      left: 60px;
+      right: 60px;
+      bottom: 44px;
+    }
+    body.ambient .ambient-hud {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+    .ambient-left {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .ambient-clock {
+      font-size: 46px;
+      font-weight: 200;
+      letter-spacing: 0.015em;
+      line-height: 1;
+      color: rgba(255, 255, 255, 0.96);
+      text-shadow: 0 3px 22px rgba(0, 0, 0, 0.78);
+    }
+    .ambient-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: rgba(241, 245, 249, 0.90);
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.88);
+    }
+    .ambient-right-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 3px;
+      max-width: 48vw;
+      text-align: right;
+    }
+    .ambient-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 100%;
+      font-size: 14.5px;
+      font-weight: 600;
+      color: rgba(255, 255, 255, 0.95);
+      text-shadow: 0 2px 14px rgba(0, 0, 0, 0.92);
+    }
+    .ambient-right svg {
+      width: 14px;
+      height: 14px;
+      flex: 0 0 auto;
+      opacity: 0.90;
+    }
+    .ambient-right.empty { visibility: hidden; }
+    .ambient-sub {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: rgba(226, 232, 240, 0.80);
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.92);
+    }
+    .ambient-sub:empty { display: none; }
+
+    /* Shared weather chip */
+    .weather-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: rgba(255, 255, 255, 0.94);
+    }
+    .weather-chip:empty { display: none; }
+    .weather-sep { opacity: 0.48; }
+    .w-svg {
+      width: 14px;
+      height: 14px;
+      flex: 0 0 auto;
+      filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.65));
+    }
+
+    /* Live satellite dot */
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #4ade80;
+      box-shadow: 0 0 8px rgba(74, 222, 128, 0.9);
+      flex: 0 0 auto;
+      display: none;
+      animation: pulseLive 2.2s ease-in-out infinite;
+    }
+    body.mode-earth .live-dot { display: inline-block; }
+    body.mode-earth .loc-pin-icon { display: none; }
+    @keyframes pulseLive {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+
+    /* ============================================================================
+     * LAYOUT A: CLASSIC FULL-BLEED OVERLAY (Landscapes, Museum, Live Earth, Living Sky)
+     * ============================================================================ */
+    .full-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 4;
+      display: flex;
+      flex-direction: column;
+      padding: 20px 34px 18px;
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+      transition: opacity 0.65s ease, transform 0.65s ease;
+    }
+    body.mode-museum .full-screen {
+      padding: 32px 46px 28px;
+    }
+    body.layout-split .full-screen,
+    body.ambient .full-screen {
+      opacity: 0;
+      transform: translate3d(0, 16px, 0);
+      pointer-events: none;
+    }
+    body.layout-split .full-screen {
+      display: none;
+    }
+
+    .full-topbar {
       display: flex;
       align-items: flex-start;
       justify-content: space-between;
       gap: 16px;
     }
-    .brand-group {
-      display: flex;
-      align-items: center;
-      gap: 9px;
-      padding-top: 4px;
-    }
-    .brand {
-      font-size: 16px;
+    .full-brand {
+      font-size: 15.5px;
       font-weight: 700;
       letter-spacing: 0.01em;
       color: rgba(248, 250, 252, 0.90);
-      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.82);
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.84);
+      padding-top: 4px;
     }
-
-    .clock-group {
+    .full-clock-group {
       display: flex;
       flex-direction: column;
       align-items: flex-end;
       line-height: 1.05;
     }
-    .clock {
+    .full-clock {
       font-size: 36px;
       font-weight: 300;
-      color: rgba(255, 255, 255, 0.95);
+      color: rgba(255, 255, 255, 0.96);
       letter-spacing: 0.015em;
-      text-shadow: 0 2px 18px rgba(0, 0, 0, 0.72);
+      text-shadow: 0 2px 18px rgba(0, 0, 0, 0.74);
     }
-    .meta-sub {
+    .full-meta-sub {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 7px;
       margin-top: 4px;
       font-size: 12px;
       font-weight: 500;
-      color: rgba(241, 245, 249, 0.86);
-      letter-spacing: 0.02em;
-      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.85);
+      color: rgba(241, 245, 249, 0.88);
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.88);
     }
-    .weather-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      color: rgba(255, 255, 255, 0.94);
-    }
-    .weather-chip:empty {
-      display: none;
-    }
-    .weather-sep {
-      opacity: 0.45;
-    }
-    .w-svg {
-      width: 15px;
-      height: 15px;
-      flex: 0 0 auto;
-      filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.65));
-    }
-
-    /* Open upper-canvas breathing room so artwork / planet / landscape shines through */
     .hero-spacer {
       flex: 1 1 auto;
       min-height: 44px;
     }
-
-    /* Lower floating shelf */
-    .shelf {
+    .full-shelf {
       display: flex;
       flex-direction: column;
     }
-    .section-label {
+    .full-section-label {
       display: flex;
       align-items: center;
       gap: 7px;
@@ -393,30 +650,29 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       margin: 2px 0 3px 4px;
     }
     .sec-svg {
-      width: 14px;
-      height: 14px;
+      width: 13.5px;
+      height: 13.5px;
       opacity: 0.88;
       filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.7));
     }
-
     .row-scroll {
       display: flex;
       align-items: flex-start;
       gap: 18px;
-      padding: 11px 16px 11px;
+      padding: 10px 16px 10px;
       margin: 0 -14px;
       overflow-x: auto;
       scrollbar-width: none;
     }
     .row-scroll::-webkit-scrollbar { display: none; }
 
-    /* Sleek 16:9 floating app banner cards with dynamic brand focus glow */
+    /* Full-Bleed 16:9 Floating App Banner Cards */
     .app-slot {
       flex: 0 0 200px;
       display: flex;
       flex-direction: column;
       align-items: flex-start;
-      gap: 7px;
+      gap: 6px;
       outline: none;
       cursor: pointer;
     }
@@ -459,23 +715,22 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       justify-content: center;
     }
     .app-icon {
-      width: 58px;
-      height: 58px;
-      border-radius: 14px;
+      width: 56px;
+      height: 56px;
+      border-radius: 13px;
       object-fit: contain;
       filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.45));
     }
     .app-monogram {
-      font-size: 32px;
+      font-size: 30px;
       font-weight: 800;
-      letter-spacing: -0.02em;
       color: rgba(255, 255, 255, 0.92);
       text-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
     }
-    .app-name {
-      font-size: 14px;
+    .app-slot .app-name {
+      font-size: 13.5px;
       font-weight: 600;
-      color: rgba(248, 250, 252, 0.74);
+      color: rgba(248, 250, 252, 0.76);
       padding-left: 4px;
       max-width: 196px;
       white-space: nowrap;
@@ -489,11 +744,11 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       transform: translateY(2px);
     }
 
-    /* Frosted Glass HDMI Input Cards */
-    .input-card {
+    /* Full-Bleed HDMI Input Cards */
+    .full-input-card {
       flex: 0 0 auto;
       min-width: 220px;
-      height: 62px;
+      height: 60px;
       border-radius: 15px;
       background: var(--glass);
       backdrop-filter: blur(16px);
@@ -508,7 +763,7 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       cursor: pointer;
       transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease, box-shadow 0.2s ease, background 0.16s ease;
     }
-    .input-card.focused {
+    .full-input-card.focused {
       transform: scale(1.06);
       background: var(--glass-strong);
       border-color: var(--focus-ring);
@@ -517,33 +772,9 @@ const RAW_TV_HOME_HTML = `<!doctype html>
         0 14px 34px rgba(0, 0, 0, 0.64),
         0 0 28px rgba(var(--glow-rgb), 0.56);
     }
-    .input-glyph {
-      width: 24px;
-      height: 24px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: rgba(241, 245, 249, 0.9);
-      flex: 0 0 auto;
-    }
-    .input-meta {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-    .input-title {
-      font-size: 15px;
-      font-weight: 700;
-      color: var(--text);
-      white-space: nowrap;
-    }
-    .input-sub {
-      font-size: 11.5px;
-      color: var(--muted);
-    }
 
-    /* Bottom utility bar + clean photo location & version (never clipped) */
-    .bottom-bar {
+    /* Full-Bleed Bottom Bar */
+    .full-bottom-bar {
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -551,23 +782,23 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       margin-top: 6px;
       min-width: 0;
     }
-    .util-row {
+    .full-util-row {
       display: flex;
       align-items: center;
       gap: 7px;
       padding: 4px 2px;
       flex: 0 0 auto;
     }
-    .util-btn {
+    .full-util-btn {
       display: inline-flex;
       align-items: center;
       gap: 5px;
       padding: 7px 11px;
       border-radius: 999px;
-      background: rgba(8, 13, 24, 0.54);
+      background: rgba(8, 13, 24, 0.56);
       backdrop-filter: blur(14px);
       -webkit-backdrop-filter: blur(14px);
-      border: 1.5px solid rgba(255, 255, 255, 0.15);
+      border: 1.5px solid rgba(255, 255, 255, 0.16);
       color: rgba(241, 245, 249, 0.90);
       font-size: 11.5px;
       font-weight: 600;
@@ -576,15 +807,15 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       white-space: nowrap;
       transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease, color 0.14s ease, box-shadow 0.18s ease;
     }
-    .util-btn svg {
+    .full-util-btn svg {
       width: 12.5px;
       height: 12.5px;
       opacity: 0.90;
       flex: 0 0 auto;
     }
-    .util-btn.focused {
+    .full-util-btn.focused {
       transform: scale(1.06);
-      background: rgba(24, 36, 58, 0.90);
+      background: rgba(24, 36, 58, 0.92);
       border-color: var(--focus-ring);
       color: #ffffff;
       box-shadow:
@@ -625,29 +856,7 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .photo-location.empty {
-      visibility: hidden;
-    }
-    .live-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: #4ade80;
-      box-shadow: 0 0 8px rgba(74, 222, 128, 0.9);
-      flex: 0 0 auto;
-      display: none;
-      animation: pulseLive 2.2s ease-in-out infinite;
-    }
-    body.mode-earth .live-dot {
-      display: inline-block;
-    }
-    body.mode-earth .loc-pin-icon {
-      display: none;
-    }
-    @keyframes pulseLive {
-      0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.45; transform: scale(0.85); }
-    }
+    .photo-location.empty { visibility: hidden; }
     .ver-tag {
       font-size: 9.5px;
       font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
@@ -655,175 +864,293 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       white-space: nowrap;
     }
 
-    /* Ambient Photo Frame HUD (visible only in body.ambient) */
-    .ambient-hud {
+    /* ============================================================================
+     * LAYOUT B: ASYMMETRIC SPLIT-CANVAS LEFT DOCK (ONLY in My Google Photos Mode)
+     * ============================================================================ */
+    .split-dock {
       position: fixed;
-      left: 44px;
-      right: 44px;
-      bottom: 32px;
-      z-index: 4;
-      display: flex;
-      align-items: flex-end;
-      justify-content: space-between;
-      gap: 24px;
-      opacity: 0;
-      transform: translate3d(0, 10px, 0);
-      pointer-events: none;
-      transition: opacity 0.85s ease, transform 0.85s ease;
-    }
-    body.mode-museum.ambient .ambient-hud {
-      left: 62px;
-      right: 62px;
-      bottom: 48px;
-    }
-    body.ambient .ambient-hud {
-      opacity: 1;
-      transform: translate3d(0, 0, 0);
-    }
-    .ambient-left {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .ambient-clock {
-      font-size: 46px;
-      font-weight: 200;
-      letter-spacing: 0.015em;
-      line-height: 1;
-      color: rgba(255, 255, 255, 0.96);
-      text-shadow: 0 3px 22px rgba(0, 0, 0, 0.76);
-    }
-    .ambient-meta {
-      display: flex;
-      align-items: center;
-      gap: 9px;
-      font-size: 13.5px;
-      font-weight: 500;
-      color: rgba(241, 245, 249, 0.90);
-      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.88);
-    }
-    .ambient-right-wrap {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-end;
-      gap: 2px;
-      max-width: 48vw;
-      text-align: right;
-    }
-    .ambient-right {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      max-width: 100%;
-      font-size: 13.5px;
-      font-weight: 500;
-      color: rgba(248, 250, 252, 0.92);
-      text-shadow: 0 2px 14px rgba(0, 0, 0, 0.92);
-    }
-    .ambient-right svg {
-      width: 13.5px;
-      height: 13.5px;
-      flex: 0 0 auto;
-      opacity: 0.86;
-    }
-    .ambient-right.empty {
-      visibility: hidden;
-    }
-    .ambient-sub {
-      font-size: 11px;
-      color: rgba(226, 232, 240, 0.72);
-      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.9);
-    }
-    .ambient-sub:empty {
+      top: 16px;
+      left: 16px;
+      bottom: 16px;
+      width: 274px;
+      z-index: 5;
       display: none;
+      flex-direction: column;
+      gap: 8px;
+      padding: 15px 14px 12px;
+      border-radius: 20px;
+      background: var(--dock-bg);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      border: 1.5px solid rgba(255, 255, 255, 0.13);
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.56);
+      transform: translate3d(0, 0, 0);
+      opacity: 1;
+      transition: transform 0.68s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.52s ease;
+    }
+    body.layout-split .split-dock {
+      display: flex;
+    }
+    body.layout-split.ambient .split-dock {
+      transform: translate3d(-320px, 0, 0);
+      opacity: 0;
+      pointer-events: none;
     }
 
-    /* Live "Planes Overhead" floating top-center glass radar card (Home & Ambient) */
-    .planes-pill {
-      position: fixed;
-      top: 18px;
-      left: 50%;
-      transform: translate3d(-50%, -8px, 0);
-      z-index: 4;
-      display: inline-flex;
-      align-items: center;
-      gap: 12px;
-      padding: 7px 16px 7px 9px;
-      border-radius: 20px;
-      background: rgba(8, 13, 24, 0.62);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.54);
-      opacity: 0;
-      pointer-events: none;
-      max-width: 60vw;
-      transition: opacity 0.55s ease, transform 0.55s cubic-bezier(0.22, 1, 0.36, 1), top 0.5s ease;
-    }
-    .planes-pill.visible {
-      opacity: 1;
-      transform: translate3d(-50%, 0, 0);
-    }
-    body.ambient .planes-pill.visible {
-      opacity: 0.88;
-    }
-    body.mode-museum .planes-pill {
-      top: 30px;
-    }
-    body.mode-museum.ambient .planes-pill {
-      top: 42px;
-    }
-    .radar-wrap {
-      width: 60px;
-      height: 60px;
-      flex: 0 0 60px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .radar-svg {
-      width: 60px;
-      height: 60px;
-      display: block;
-      filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.5));
-    }
-    .plane-text {
+    .dock-header {
       display: flex;
       flex-direction: column;
-      gap: 2px;
-      min-width: 0;
+      gap: 3px;
+      padding: 0 2px 7px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     }
-    .plane-main {
-      font-size: 12.5px;
-      font-weight: 700;
-      color: rgba(248, 250, 252, 0.97);
+    .dock-top-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .dock-clock {
+      font-size: 31px;
+      font-weight: 300;
+      line-height: 1;
       letter-spacing: 0.01em;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      color: #ffffff;
     }
-    .plane-route {
-      color: #7dd3fc;
+    .dock-brand {
+      font-size: 11px;
       font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: rgba(148, 163, 184, 0.85);
     }
-    .plane-sub {
-      font-size: 10.5px;
+    .dock-meta-sub {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
       font-weight: 500;
       color: rgba(226, 232, 240, 0.86);
       white-space: nowrap;
       overflow: hidden;
-      text-overflow: ellipsis;
     }
-    .plane-meta {
-      font-size: 9.5px;
-      font-weight: 500;
-      color: rgba(148, 163, 184, 0.85);
+    .dock-section-label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: rgba(148, 163, 184, 0.86);
+      margin: 2px 0 -2px 2px;
+    }
+    .dock-apps {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .app-row-card {
+      height: 48px;
+      border-radius: 13px;
+      background: var(--card-bg);
+      border: 1.5px solid rgba(255, 255, 255, 0.10);
+      padding: 5px 10px 5px 6px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      outline: none;
+      cursor: pointer;
+      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.15s ease, background 0.15s ease, box-shadow 0.18s ease;
+    }
+    .app-row-card.focused {
+      transform: scale(1.03);
+      background: var(--card-focus);
+      border-color: var(--focus-ring);
+      box-shadow:
+        0 0 0 1.5px var(--focus-ring),
+        0 8px 24px rgba(0, 0, 0, 0.56),
+        0 0 24px rgba(var(--glow-rgb), 0.58);
+    }
+    .app-thumb {
+      width: 66px;
+      height: 36px;
+      border-radius: 8px;
+      overflow: hidden;
+      flex: 0 0 66px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(15, 23, 42, 0.8);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .app-thumb .app-icon {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+    }
+    .app-thumb .app-monogram {
+      font-size: 16px;
+    }
+    .app-row-card .app-name {
+      font-size: 14px;
+      font-weight: 700;
+      color: rgba(241, 245, 249, 0.86);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex: 1 1 auto;
+    }
+    .app-row-card.focused .app-name { color: #ffffff; }
+    .app-chevron {
+      width: 13px;
+      height: 13px;
+      opacity: 0.28;
+      flex: 0 0 auto;
+      transition: opacity 0.14s ease, transform 0.14s ease;
+    }
+    .app-row-card.focused .app-chevron {
+      opacity: 0.92;
+      transform: translateX(2px);
+    }
+
+    .dock-inputs {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .dock-input-card {
+      height: 44px;
+      border-radius: 12px;
+      background: var(--card-bg);
+      border: 1.5px solid rgba(255, 255, 255, 0.10);
+      padding: 6px 11px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      outline: none;
+      cursor: pointer;
+      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.15s ease, background 0.15s ease, box-shadow 0.18s ease;
+    }
+    .dock-input-card.focused {
+      transform: scale(1.03);
+      background: var(--card-focus);
+      border-color: var(--focus-ring);
+      box-shadow:
+        0 0 0 1.5px var(--focus-ring),
+        0 8px 22px rgba(0, 0, 0, 0.52),
+        0 0 22px rgba(var(--glow-rgb), 0.54);
+    }
+    .input-glyph {
+      width: 22px;
+      height: 22px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: rgba(241, 245, 249, 0.90);
+      flex: 0 0 auto;
+    }
+    .input-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .input-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .full-input-card .input-title { font-size: 15px; }
+    .input-sub {
+      font-size: 10.5px;
+      color: var(--muted);
+    }
+    .full-input-card .input-sub { font-size: 11.5px; }
 
-    /* Overlay Modal (Mode Picker / All Apps / Status) */
+    .dock-spacer {
+      flex: 1 1 auto;
+      min-height: 2px;
+    }
+
+    /* Live Mini Flight Radar inside Left Dock */
+    .dock-radar {
+      display: none;
+      align-items: center;
+      gap: 9px;
+      padding: 6px 9px 6px 6px;
+      border-radius: 14px;
+      background: rgba(6, 12, 24, 0.72);
+      border: 1px solid rgba(125, 211, 252, 0.20);
+      min-width: 0;
+    }
+    .dock-radar.has-plane { display: flex; }
+    .dock-radar .radar-wrap { width: 52px; height: 52px; flex: 0 0 52px; }
+    .dock-radar .radar-svg { width: 52px; height: 52px; }
+    .dock-radar .plane-main { font-size: 11px; }
+    .dock-radar .plane-route { font-size: 10.5px; }
+    .dock-radar .plane-sub { font-size: 9.5px; }
+    .dock-radar .plane-meta { font-size: 9px; }
+
+    /* Compact 2-Row Utility Controls inside Left Dock */
+    .util-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 4px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .util-grid-3 {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr 0.85fr;
+      gap: 6px;
+    }
+    .util-grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 5px;
+    }
+    .util-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      height: 29px;
+      padding: 0 7px;
+      border-radius: 9px;
+      background: rgba(22, 32, 54, 0.72);
+      border: 1.5px solid rgba(255, 255, 255, 0.11);
+      color: rgba(226, 232, 240, 0.90);
+      font-size: 10.5px;
+      font-weight: 600;
+      outline: none;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      transition: transform 0.13s ease, border-color 0.13s ease, background 0.13s ease, color 0.13s ease, box-shadow 0.16s ease;
+    }
+    .util-btn svg {
+      width: 11px;
+      height: 11px;
+      opacity: 0.88;
+      flex: 0 0 auto;
+    }
+    .util-btn.focused {
+      transform: scale(1.06);
+      background: rgba(30, 50, 84, 0.96);
+      border-color: var(--focus-ring);
+      color: #ffffff;
+      box-shadow:
+        0 0 0 1.5px var(--focus-ring),
+        0 6px 16px rgba(0, 0, 0, 0.45),
+        0 0 18px rgba(var(--glow-rgb), 0.50);
+    }
+
+    /* ==================== OVERLAY MODALS ==================== */
     .modal-bg {
       position: fixed;
       inset: 0;
@@ -848,11 +1175,7 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       gap: 14px;
       box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
     }
-    .modal-title {
-      font-size: 20px;
-      font-weight: 800;
-      margin: 0;
-    }
+    .modal-title { font-size: 20px; font-weight: 800; margin: 0; }
     .modal-list {
       overflow-y: auto;
       display: flex;
@@ -880,21 +1203,20 @@ const RAW_TV_HOME_HTML = `<!doctype html>
     }
     .modal-pkg { font-size: 11.5px; color: var(--muted); font-weight: 400; }
 
-    /* 2x2 Display Mode Picker Cards */
     .mode-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 12px;
+      gap: 11px;
       padding: 4px 2px;
     }
     .mode-card {
-      padding: 15px 16px;
-      border-radius: 16px;
+      padding: 13px 15px;
+      border-radius: 15px;
       background: rgba(30, 41, 59, 0.72);
       border: 2px solid rgba(255, 255, 255, 0.10);
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 5px;
       cursor: pointer;
       transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
     }
@@ -915,30 +1237,29 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       gap: 8px;
     }
     .mode-card-title {
-      font-size: 16px;
+      font-size: 15px;
       font-weight: 700;
       color: #ffffff;
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 7px;
     }
     .mode-card-badge {
-      font-size: 10px;
+      font-size: 9.5px;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.06em;
-      padding: 3px 8px;
+      padding: 2px 7px;
       border-radius: 999px;
       background: rgba(56, 189, 248, 0.22);
       color: #7dd3fc;
       border: 1px solid rgba(56, 189, 248, 0.45);
     }
     .mode-card-desc {
-      font-size: 12px;
+      font-size: 11.5px;
       line-height: 1.35;
       color: rgba(203, 213, 225, 0.82);
     }
-
     .modal-pre {
       background: rgba(2, 6, 23, 0.85);
       border-radius: 12px;
@@ -956,12 +1277,18 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       gap: 10px;
       justify-content: flex-end;
     }
+    .modal-actions .util-btn {
+      height: 34px;
+      padding: 0 14px;
+      font-size: 12.5px;
+      border-radius: 999px;
+    }
     .toast {
       position: fixed;
       bottom: 22px;
       left: 50%;
       transform: translateX(-50%);
-      background: rgba(10, 15, 28, 0.92);
+      background: rgba(10, 15, 28, 0.94);
       backdrop-filter: blur(14px);
       -webkit-backdrop-filter: blur(14px);
       border: 1.5px solid rgba(255, 255, 255, 0.30);
@@ -980,82 +1307,87 @@ const RAW_TV_HOME_HTML = `<!doctype html>
   </style>
 </head>
 <body>
-  <div class="space-stars"></div>
-  <div id="bgStage" class="bg-stage">
-    <div id="bgSlot0" class="bg-slot">
-      <img id="bgBlur0" class="bg-blur" alt="" decoding="async" referrerpolicy="no-referrer" />
-      <img id="bg0" class="bg-img" alt="" decoding="async" referrerpolicy="no-referrer" />
+  <!-- Soft ambient color wash (Split View background) -->
+  <img id="ambientWash" class="ambient-wash" alt="" decoding="async" referrerpolicy="no-referrer" />
+
+  <!-- SHARED SHOWCASE STAGE (Full-Bleed for normal modes; Right Showcase for My Photos; Full-Screen for Ambient) -->
+  <main class="showcase">
+    <div class="space-stars"></div>
+    <div id="bgStage" class="bg-stage">
+      <div id="bgSlot0" class="bg-slot">
+        <img id="bgBlur0" class="bg-blur" alt="" decoding="async" referrerpolicy="no-referrer" />
+        <img id="bg0" class="bg-img" alt="" decoding="async" referrerpolicy="no-referrer" />
+      </div>
+      <div id="bgSlot1" class="bg-slot">
+        <img id="bgBlur1" class="bg-blur" alt="" decoding="async" referrerpolicy="no-referrer" />
+        <img id="bg1" class="bg-img" alt="" decoding="async" referrerpolicy="no-referrer" />
+      </div>
+      <div class="museum-bezel"></div>
     </div>
-    <div id="bgSlot1" class="bg-slot">
-      <img id="bgBlur1" class="bg-blur" alt="" decoding="async" referrerpolicy="no-referrer" />
-      <img id="bg1" class="bg-img" alt="" decoding="async" referrerpolicy="no-referrer" />
+    <canvas id="weatherCanvas"></canvas>
+    <div class="showcase-scrim"></div>
+
+    <!-- On-Photo Location + Date Stamp (Google Photos Split View) -->
+    <div class="photo-stamp-bar">
+      <div id="photoStamp" class="photo-stamp empty">
+        <div id="photoStampMain" class="photo-stamp-main">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+          <span id="photoStampText" class="photo-stamp-text"></span>
+        </div>
+        <div id="photoStampDate" class="photo-stamp-date"></div>
+      </div>
+      <div class="split-ver-tag">__TV_HOME_VER__ · __TV_HOME_UPDATED__</div>
     </div>
-    <div class="museum-bezel"></div>
-  </div>
-  <canvas id="weatherCanvas"></canvas>
-  <div class="bg-scrim"></div>
-  <div class="ambient-scrim"></div>
+  </main>
+
   <div class="brand-aura"></div>
 
-  <div class="screen">
-    <div class="topbar">
-      <div class="brand-group">
-        <div class="brand">TV Freedom</div>
-      </div>
-      <div class="clock-group">
-        <div id="clock" class="clock">--:--</div>
-        <div class="meta-sub">
-          <span id="dateLine"></span>
-          <span id="weatherWrap" class="weather-chip"></span>
+  <!-- LAYOUT A: FULL-BLEED HUD (Landscapes, Museum Gallery, Live Earth, Living Weather) -->
+  <div class="full-screen">
+    <div class="full-topbar">
+      <div class="full-brand">TV Freedom</div>
+      <div class="full-clock-group">
+        <div id="fullClock" class="full-clock">--:--</div>
+        <div class="full-meta-sub">
+          <span id="fullDate"></span>
+          <span id="fullWeather" class="weather-chip"></span>
         </div>
       </div>
     </div>
 
     <div class="hero-spacer"></div>
 
-    <div class="shelf">
-      <div class="section-label">
+    <div class="full-shelf">
+      <div class="full-section-label">
         <svg class="sec-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/></svg>
         TV Apps
       </div>
-      <div id="appsRow" class="row-scroll"></div>
+      <div id="fullAppsRow" class="row-scroll"></div>
 
-      <div class="section-label">
+      <div class="full-section-label">
         <svg class="sec-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
         HDMI Inputs
       </div>
-      <div id="inputsRow" class="row-scroll"></div>
+      <div id="fullInputsRow" class="row-scroll"></div>
 
-      <div class="bottom-bar">
-        <div id="utilRow" class="util-row">
-          <div id="modeBtn" class="util-btn" data-action="mode">
+      <div class="full-bottom-bar">
+        <div id="fullUtilRow" class="full-util-row">
+          <div class="full-util-btn" data-action="mode">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
-            <span id="modeBtnLabel">Landscapes</span>
+            <span id="fullModeBtnLabel">Landscapes</span>
           </div>
-          <div class="util-btn" data-action="ambient">
+          <div class="full-util-btn" data-action="ambient">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
             Frame
           </div>
-          <div class="util-btn" data-action="next_photo">
+          <div class="full-util-btn" data-action="next_photo">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
             Next
           </div>
-          <div class="util-btn" data-action="refresh">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-            Inputs
-          </div>
-          <div class="util-btn" data-action="all_apps">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
-            Apps
-          </div>
-          <div class="util-btn" data-action="settings">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-            Settings
-          </div>
-          <div class="util-btn" data-action="status">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-            Status
-          </div>
+          <div class="full-util-btn" data-action="refresh">Inputs</div>
+          <div class="full-util-btn" data-action="all_apps">Apps</div>
+          <div class="full-util-btn" data-action="settings">Settings</div>
+          <div class="full-util-btn" data-action="status">Status</div>
         </div>
         <div class="photo-meta">
           <div id="photoLocation" class="photo-location empty">
@@ -1063,13 +1395,86 @@ const RAW_TV_HOME_HTML = `<!doctype html>
             <svg class="loc-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
             <span id="photoLocationText" class="photo-location-text"></span>
           </div>
-          <div id="verTag" class="ver-tag">__TV_HOME_VER__ · __TV_HOME_UPDATED__</div>
+          <div class="ver-tag">__TV_HOME_VER__ · __TV_HOME_UPDATED__</div>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Ambient Photo Frame HUD -->
+  <!-- LAYOUT B: LEFT GLASS DOCK (ONLY in My Google Photos Mode) -->
+  <aside class="split-dock">
+    <div class="dock-header">
+      <div class="dock-top-row">
+        <div id="dockClock" class="dock-clock">--:--</div>
+        <div class="dock-brand">TV Freedom</div>
+      </div>
+      <div class="dock-meta-sub">
+        <span id="dockDate"></span>
+        <span id="dockWeather" class="weather-chip"></span>
+      </div>
+    </div>
+
+    <div class="dock-section-label">
+      <svg class="sec-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/></svg>
+      TV Apps
+    </div>
+    <div id="splitAppsRow" class="dock-apps"></div>
+
+    <div class="dock-section-label">
+      <svg class="sec-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
+      HDMI Inputs
+    </div>
+    <div id="splitInputsRow" class="dock-inputs"></div>
+
+    <div class="dock-spacer"></div>
+
+    <!-- Live Moving Mini Flight Radar inside Left Dock -->
+    <div id="dockRadar" class="dock-radar">
+      <div id="dockRadarWrap" class="radar-wrap"></div>
+      <div class="plane-text">
+        <div id="dockPlaneMain" class="plane-main"></div>
+        <div id="dockPlaneRoute" class="plane-route"></div>
+        <div id="dockPlaneSub" class="plane-sub"></div>
+        <div id="dockPlaneMeta" class="plane-meta"></div>
+      </div>
+    </div>
+
+    <div class="util-stack">
+      <div id="splitUtilRow1" class="util-grid-3">
+        <div class="util-btn" data-action="mode">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+          <span id="splitModeBtnLabel">My Photos</span>
+        </div>
+        <div class="util-btn" data-action="ambient">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+          Frame
+        </div>
+        <div class="util-btn" data-action="next_photo">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+          Next
+        </div>
+      </div>
+      <div id="splitUtilRow2" class="util-grid-4">
+        <div class="util-btn" data-action="refresh">Inputs</div>
+        <div class="util-btn" data-action="all_apps">Apps</div>
+        <div class="util-btn" data-action="settings">Settings</div>
+        <div class="util-btn" data-action="status">Status</div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- FLOATING TOP-CENTER FLIGHT RADAR (Full-Bleed & Ambient Modes) -->
+  <div id="floatRadar" class="planes-pill">
+    <div id="floatRadarWrap" class="radar-wrap"></div>
+    <div class="plane-text">
+      <div id="floatPlaneMain" class="plane-main"></div>
+      <div id="floatPlaneRoute" class="plane-route"></div>
+      <div id="floatPlaneSub" class="plane-sub"></div>
+      <div id="floatPlaneMeta" class="plane-meta"></div>
+    </div>
+  </div>
+
+  <!-- AMBIENT FULL-SCREEN HUD (All Modes) -->
   <div class="ambient-hud">
     <div class="ambient-left">
       <div id="ambientClock" class="ambient-clock">--:--</div>
@@ -1085,16 +1490,6 @@ const RAW_TV_HOME_HTML = `<!doctype html>
         <span id="ambientLocationText" class="photo-location-text"></span>
       </div>
       <div id="ambientSub" class="ambient-sub"></div>
-    </div>
-  </div>
-
-  <!-- Live Planes Overhead Floating Radar Card -->
-  <div id="planesPill" class="planes-pill">
-    <div id="radarWrap" class="radar-wrap"></div>
-    <div class="plane-text">
-      <div id="planeMain" class="plane-main"></div>
-      <div id="planeSub" class="plane-sub"></div>
-      <div id="planeMeta" class="plane-meta"></div>
     </div>
   </div>
 
@@ -1116,6 +1511,7 @@ const WEATHER_URL = "__WEATHER_URL__";
 const TV_PREFS_URL = "__TV_PREFS_URL__";
 const PLANES_URL = "__PLANES_URL__";
 const PHOTOS_FEED_URL = "__PHOTOS_FEED_URL__";
+const PHOTO_META_URL = "__PHOTO_META_URL__";
 
 const FALLBACK_WALLPAPERS = __EMBEDDED_CURATED_JSON__;
 const MUSEUM_ARTWORKS = __EMBEDDED_MUSEUM_JSON__;
@@ -1132,7 +1528,7 @@ const DISPLAY_MODES = [
     shortLabel: "Landscapes",
     title: "Landscapes",
     icon: "🏔",
-    desc: "Ultra-crisp 2560×1440 photography from around the world with clean geographic locations.",
+    desc: "Ultra-crisp 2560×1440 photography behind your apps with clean geographic locations.",
   },
   {
     id: "museum",
@@ -1160,7 +1556,7 @@ const DISPLAY_MODES = [
     shortLabel: "My Photos",
     title: "My Google Photos",
     icon: "📸",
-    desc: "Shuffles your shared Google Photos album with smart ambient framing for vertical photos.",
+    desc: "Split-screen photo showcase with unobstructed photos on the right, showing photo location & date.",
     spanFull: true,
   },
 ];
@@ -1183,7 +1579,7 @@ let state = {
   logs: "",
 };
 
-let rows = [[], [], []];
+let rows = [];
 let focusRow = 0;
 let focusCol = 0;
 let modalOpen = false;
@@ -1198,8 +1594,19 @@ let ambientIdleTimer = null;
 let backdropMode = "landscapes";
 let lastCloudBackdropMode = "";
 let landscapePool = FALLBACK_WALLPAPERS.slice();
+let personalPhotosPool = [];
+let personalAlbumTitle = "";
+let hasPersonalAlbum = false;
 let bingLoadedCount = 0;
 let lastWeatherData = null;
+
+// Cache of resolved EXIF GPS place names keyed by photo base URL
+const photoPlaceCache = {};
+const photoPlaceInFlight = {};
+
+function isSplitLayout() {
+  return backdropMode === "photos";
+}
 
 /* ==================== Ambient Photo Frame Mode ==================== */
 function setAmbientMode(on) {
@@ -1212,6 +1619,7 @@ function setAmbientMode(on) {
   } else {
     resetAmbientTimer();
   }
+  setTimeout(resizeWeatherCanvas, 720);
 }
 
 function resetAmbientTimer() {
@@ -1248,23 +1656,25 @@ function deriveWeatherMood() {
 
 function resizeWeatherCanvas() {
   if (!weatherCanvas) return;
-  const w = Math.max(640, window.innerWidth || 960);
-  const h = Math.max(360, window.innerHeight || 540);
+  const parent = weatherCanvas.parentElement;
+  const w = Math.max(320, parent ? parent.clientWidth : (window.innerWidth || 960));
+  const h = Math.max(240, parent ? parent.clientHeight : (window.innerHeight || 540));
   if (weatherCanvas.width !== w || weatherCanvas.height !== h) {
     weatherCanvas.width = w;
     weatherCanvas.height = h;
+    if (backdropMode === "living") initWeatherParticles(deriveWeatherMood());
   }
 }
 
 function initWeatherParticles(mood) {
   weatherEffectType = mood;
   weatherParticles = [];
-  resizeWeatherCanvas();
-  const W = weatherCanvas ? weatherCanvas.width : 960;
-  const H = weatherCanvas ? weatherCanvas.height : 540;
+  if (!weatherCanvas) return;
+  const W = weatherCanvas.width || 960;
+  const H = weatherCanvas.height || 540;
 
   if (mood === "rain") {
-    for (let i = 0; i < 62; i++) {
+    for (let i = 0; i < 55; i++) {
       weatherParticles.push({
         x: Math.random() * W,
         y: Math.random() * H,
@@ -1274,7 +1684,7 @@ function initWeatherParticles(mood) {
       });
     }
   } else if (mood === "snow") {
-    for (let i = 0; i < 54; i++) {
+    for (let i = 0; i < 48; i++) {
       weatherParticles.push({
         x: Math.random() * W,
         y: Math.random() * H,
@@ -1286,7 +1696,7 @@ function initWeatherParticles(mood) {
       });
     }
   } else if (mood === "night") {
-    for (let i = 0; i < 55; i++) {
+    for (let i = 0; i < 46; i++) {
       weatherParticles.push({
         x: Math.random() * W,
         y: Math.random() * (H * 0.62),
@@ -1296,7 +1706,7 @@ function initWeatherParticles(mood) {
       });
     }
   } else if (mood === "cloudy") {
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 5; i++) {
       weatherParticles.push({
         x: Math.random() * W,
         y: H * (0.14 + Math.random() * 0.42),
@@ -1307,8 +1717,7 @@ function initWeatherParticles(mood) {
       });
     }
   } else {
-    // Clear sunny day: subtle floating warm dust/light motes
-    for (let i = 0; i < 28; i++) {
+    for (let i = 0; i < 24; i++) {
       weatherParticles.push({
         x: Math.random() * W,
         y: Math.random() * H,
@@ -1328,7 +1737,6 @@ function renderWeatherFrame(ts) {
     return;
   }
   weatherAnimId = requestAnimationFrame(renderWeatherFrame);
-  // Cap around ~30fps so Onn GPU stays cool and butter-smooth
   if (ts - lastCanvasFrame < 32) return;
   lastCanvasFrame = ts;
 
@@ -1409,6 +1817,7 @@ function renderWeatherFrame(ts) {
 
 function syncWeatherCanvas() {
   if (backdropMode === "living" && !document.hidden) {
+    resizeWeatherCanvas();
     const mood = deriveWeatherMood();
     if (!weatherParticles.length || weatherEffectType !== mood) {
       initWeatherParticles(mood);
@@ -1426,11 +1835,9 @@ function syncWeatherCanvas() {
   }
 }
 
-window.addEventListener("resize", () => {
-  if (backdropMode === "living") initWeatherParticles(deriveWeatherMood());
-});
+window.addEventListener("resize", resizeWeatherCanvas);
 
-/* ==================== Bulletproof Multi-Mode Backdrop Engine ==================== */
+/* ==================== Bulletproof Multi-Mode Showcase Engine ==================== */
 let wallpaperDeck = [];
 let failedUrls = new Set();
 let activeBgSlot = -1;
@@ -1457,10 +1864,6 @@ function shuffleArray(list) {
   }
   return arr;
 }
-
-let personalPhotosPool = [];
-let personalAlbumTitle = "";
-let hasPersonalAlbum = false;
 
 function getActivePool() {
   if (backdropMode === "museum") {
@@ -1511,20 +1914,82 @@ function nextPhotoFromDeck() {
   return wallpaperDeck.shift() || null;
 }
 
+async function resolvePhotoPlaceForItem(item) {
+  if (!item || !item.base || !PHOTO_META_URL || PHOTO_META_URL.indexOf("https://") !== 0) return;
+  const base = item.base;
+  if (Object.prototype.hasOwnProperty.call(photoPlaceCache, base) || photoPlaceInFlight[base]) return;
+  photoPlaceInFlight[base] = true;
+  try {
+    const sep = PHOTO_META_URL.includes("?") ? "&" : "?";
+    const resp = await fetch(PHOTO_META_URL + sep + "u=" + encodeURIComponent(base), { cache: "default" });
+    if (resp.ok) {
+      const data = await resp.json();
+      photoPlaceCache[base] = data && typeof data.place === "string" ? data.place.trim() : "";
+      if (currentPhotoMeta && currentPhotoMeta.base === base) {
+        updatePhotoLocation(currentPhotoMeta);
+      }
+    }
+  } catch {
+    // Ignore transient errors — photo date still renders cleanly
+  } finally {
+    delete photoPlaceInFlight[base];
+  }
+}
+
 function updatePhotoLocation(item) {
-  let loc = item && typeof item.location === "string" ? item.location.trim() : "";
+  const albumOrLoc = item && typeof item.location === "string" ? item.location.trim() : "";
+  const dateLabel = item && typeof item.dateLabel === "string" ? item.dateLabel.trim() : "";
+  const resolvedPlace = item && item.base && typeof photoPlaceCache[item.base] === "string"
+    ? photoPlaceCache[item.base].trim()
+    : "";
+
+  // Full-Bleed footer caption & Ambient HUD caption
+  let loc = albumOrLoc;
   let sub = "";
-  if (backdropMode === "museum" && item && item.museum) {
+  let stampMain = "";
+  let stampSub = "";
+  let stampHasPin = true;
+
+  if (backdropMode === "photos") {
+    if (resolvedPlace) {
+      stampMain = resolvedPlace;
+      stampSub = dateLabel;
+      stampHasPin = true;
+      loc = resolvedPlace;
+      sub = dateLabel || albumOrLoc;
+    } else if (dateLabel) {
+      stampMain = dateLabel;
+      stampSub = albumOrLoc;
+      stampHasPin = false;
+      loc = dateLabel;
+      sub = albumOrLoc;
+    } else {
+      stampMain = albumOrLoc;
+      stampSub = "";
+      stampHasPin = false;
+      loc = albumOrLoc;
+      sub = "";
+    }
+  } else if (backdropMode === "museum" && item && item.museum) {
     sub = item.museum;
   } else if (backdropMode === "living" && loc) {
     const cond = lastWeatherData && lastWeatherData.ok && lastWeatherData.condition
       ? lastWeatherData.condition
       : deriveWeatherMood();
     sub = "Living Sky · " + cond;
-  } else if (backdropMode === "photos" && personalPhotosPool.length) {
-    sub = personalPhotosPool.length + " photos";
   }
 
+  // Update On-Photo Stamp (Split View Google Photos)
+  const stEl = document.getElementById("photoStamp");
+  const stMain = document.getElementById("photoStampMain");
+  const stTxt = document.getElementById("photoStampText");
+  const stDate = document.getElementById("photoStampDate");
+  if (stTxt) stTxt.textContent = stampMain;
+  if (stDate) stDate.textContent = stampSub;
+  if (stMain) stMain.classList.toggle("no-pin", !stampHasPin);
+  if (stEl) stEl.classList.toggle("empty", !stampMain && !stampSub);
+
+  // Update Full-Bleed bottom-right & Ambient HUD bottom-right
   const el = document.getElementById("photoLocation");
   const txt = document.getElementById("photoLocationText");
   const aEl = document.getElementById("ambientLocation");
@@ -1621,6 +2086,10 @@ async function preloadNextInBackground() {
     if (res && backdropMode === targetMode) {
       preloadedItem = res.item;
       preloadedImg = res.img;
+      // Prefetch GPS place name while queued so it appears immediately on crossfade
+      if (res.item && res.item.base) {
+        resolvePhotoPlaceForItem(res.item);
+      }
     }
   } finally {
     preloadingInFlight = false;
@@ -1644,6 +2113,11 @@ function crossfadeToItem(item, decodedRef) {
   }
 
   const useContain = item && item.fit === "contain";
+
+  // Start EXIF GPS place lookup immediately if not already cached
+  if (item && item.base) {
+    resolvePhotoPlaceForItem(item);
+  }
 
   const commitReveal = () => {
     if (mySeq !== transitionSeq) return;
@@ -1676,6 +2150,12 @@ function crossfadeToItem(item, decodedRef) {
       currentPhotoUrl = item.url;
       currentPhotoMeta = item;
       updatePhotoLocation(item);
+
+      const wash = document.getElementById("ambientWash");
+      if (wash && backdropMode === "photos") {
+        wash.src = item.url;
+        wash.classList.add("ready");
+      }
 
       cleanupTimer = setTimeout(() => {
         if (activeBgSlot !== nextSlotIdx) return;
@@ -1729,7 +2209,11 @@ async function advanceWallpaper(manual) {
     preloadedItem = null;
     preloadedImg = null;
     crossfadeToItem(item, ref);
-    if (manual && item.location) showToast(item.location);
+    if (manual) {
+      const place = item.base && photoPlaceCache[item.base];
+      const msg = place || item.dateLabel || item.location;
+      if (msg) showToast(msg);
+    }
     return;
   }
 
@@ -1737,7 +2221,10 @@ async function advanceWallpaper(manual) {
   const res = await fetchValidNextPhoto(5);
   if (res) {
     crossfadeToItem(res.item, res.img);
-    if (manual && res.item.location) showToast(res.item.location);
+    if (manual) {
+      const msg = res.item.dateLabel || res.item.location;
+      if (msg) showToast(msg);
+    }
   }
 }
 
@@ -1756,14 +2243,26 @@ function restartShuffleTimer() {
 function applyBackdropMode(nextMode, announce) {
   const valid = DISPLAY_MODES.find((m) => m.id === nextMode);
   if (!valid) return;
+  const wasSplit = isSplitLayout();
   const changed = backdropMode !== valid.id;
   backdropMode = valid.id;
+  const nowSplit = isSplitLayout();
 
   document.body.classList.remove("mode-landscapes", "mode-museum", "mode-earth", "mode-living", "mode-photos");
   document.body.classList.add("mode-" + backdropMode);
+  document.body.classList.toggle("layout-split", nowSplit);
 
-  const lbl = document.getElementById("modeBtnLabel");
-  if (lbl) lbl.textContent = valid.shortLabel;
+  const fLbl = document.getElementById("fullModeBtnLabel");
+  const sLbl = document.getElementById("splitModeBtnLabel");
+  if (fLbl) fLbl.textContent = valid.shortLabel;
+  if (sLbl) sLbl.textContent = valid.shortLabel;
+
+  if (wasSplit !== nowSplit) {
+    focusRow = 0;
+    focusCol = 0;
+    renderRows(true);
+    setTimeout(resizeWeatherCanvas, 720);
+  }
 
   syncWeatherCanvas();
 
@@ -1811,7 +2310,7 @@ async function refreshPersonalPhotos(advanceIfReady) {
       }
     }
   } catch {
-    // Offline — keep existing photos pool
+    // Offline — keep existing pool
   }
 }
 
@@ -1841,16 +2340,13 @@ async function refreshWallpaperFeed() {
   }
 }
 
+/* ==================== Live Moving Mini Radar Map ==================== */
 let showPlanes = true;
 let lastCloudShowPlanes = null;
 let lastPlanesData = null;
 let planesFetchedAt = 0;
 let planesTimer = null;
 let planesAnimTimer = null;
-
-function escText(s) {
-  return String(s || "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
-}
 
 function compassDirectionName(deg) {
   const dirs = ["North", "NE", "East", "SE", "South", "SW", "West", "NW"];
@@ -1878,7 +2374,7 @@ function extrapolatePosition(dxMi, dyMi, heading, speedMph, dtSec) {
   };
 }
 
-function buildMiniRadarSvg(plane, blips, dtSec) {
+function buildMiniRadarSvg(plane, blips, dtSec, clipId) {
   const liveMain = extrapolatePosition(plane.dxMi, plane.dyMi, plane.heading, plane.speedMph, dtSec);
   const dist = liveMain.distMi;
   const rangeMi = dist <= 2.2 ? 3 : dist <= 5.2 ? 6 : 12;
@@ -1900,7 +2396,6 @@ function buildMiniRadarSvg(plane, blips, dtSec) {
     return { x, y };
   }
 
-  // Nearby secondary traffic blips (also dead-reckoned live!)
   let blipsSvg = "";
   (Array.isArray(blips) ? blips : []).forEach((b) => {
     if (!b) return;
@@ -1917,7 +2412,6 @@ function buildMiniRadarSvg(plane, blips, dtSec) {
       '<circle cx="' + pos.x.toFixed(1) + '" cy="' + pos.y.toFixed(1) + '" r="1.7" fill="rgba(186,230,253,0.65)"/>';
   });
 
-  // Highlighted closest plane live position, trail behind, and forward heading vector + arrow
   const pPos = toXY(liveMain.dxMi, liveMain.dyMi);
   const hdg = Number(plane.heading) || 0;
   const rad = ((hdg - 90) * Math.PI) / 180;
@@ -1938,14 +2432,14 @@ function buildMiniRadarSvg(plane, blips, dtSec) {
   const svg =
     '<svg class="radar-svg" viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg">' +
       '<defs>' +
-        '<clipPath id="radarClip"><circle cx="40" cy="40" r="35"/></clipPath>' +
+        '<clipPath id="' + clipId + '"><circle cx="40" cy="40" r="35"/></clipPath>' +
       '</defs>' +
-      '<circle cx="40" cy="40" r="36" fill="rgba(4, 10, 22, 0.78)" stroke="rgba(125, 211, 252, 0.36)" stroke-width="1.2"/>' +
+      '<circle cx="40" cy="40" r="36" fill="rgba(4, 10, 22, 0.84)" stroke="rgba(125, 211, 252, 0.36)" stroke-width="1.2"/>' +
       '<circle cx="40" cy="40" r="18" fill="none" stroke="rgba(148, 163, 184, 0.22)" stroke-width="0.9" stroke-dasharray="2 2.5"/>' +
       '<line x1="40" y1="6" x2="40" y2="74" stroke="rgba(148, 163, 184, 0.16)" stroke-width="0.8"/>' +
       '<line x1="6" y1="40" x2="74" y2="40" stroke="rgba(148, 163, 184, 0.16)" stroke-width="0.8"/>' +
       '<text x="40" y="11.5" text-anchor="middle" fill="rgba(148, 163, 184, 0.78)" font-size="6.5" font-weight="700" font-family="system-ui,sans-serif">N</text>' +
-      '<g clip-path="url(#radarClip)">' +
+      '<g clip-path="url(#' + clipId + ')">' +
         blipsSvg +
         '<circle cx="40" cy="40" r="7.5" fill="rgba(74, 222, 128, 0.18)"/>' +
         '<path d="M36.3 40.3 L40 36.8 L43.7 40.3 L42.7 40.3 L42.7 43.4 L37.3 43.4 L37.3 40.3 Z" fill="#4ade80" stroke="#052e16" stroke-width="0.6"/>' +
@@ -1962,49 +2456,53 @@ function buildMiniRadarSvg(plane, blips, dtSec) {
 }
 
 function renderPlanes() {
-  const pill = document.getElementById("planesPill");
-  const radarWrap = document.getElementById("radarWrap");
-  const mainEl = document.getElementById("planeMain");
-  const subEl = document.getElementById("planeSub");
-  const metaEl = document.getElementById("planeMeta");
-  if (!pill || !mainEl || !subEl) return;
-
+  const dockEl = document.getElementById("dockRadar");
+  const fltEl = document.getElementById("floatRadar");
   const p = showPlanes && lastPlanesData && lastPlanesData.ok ? lastPlanesData.closest : null;
   if (!p) {
-    pill.classList.remove("visible");
+    if (dockEl) dockEl.classList.remove("has-plane");
+    if (fltEl) fltEl.classList.remove("has-plane");
     return;
   }
 
   const dtSec = planesFetchedAt ? Math.max(0, Math.min(26, (Date.now() - planesFetchedAt) / 1000)) : 0;
-  const radar = buildMiniRadarSvg(p, lastPlanesData.blips, dtSec);
-  if (radarWrap) {
-    radarWrap.innerHTML = radar.svg;
-  }
+  const dockRadar = buildMiniRadarSvg(p, lastPlanesData.blips, dtSec, "rcDock");
+  const fltRadar = buildMiniRadarSvg(p, lastPlanesData.blips, dtSec, "rcFlt");
 
-  const flight = escText(p.displayFlight || p.callsign || "Aircraft");
+  const flight = p.displayFlight || p.callsign || "Aircraft";
   const fromPlace = (p.originCity || p.origin || "").trim();
   const toPlace = (p.destCity || p.dest || "").trim();
-  const routeHtml =
-    fromPlace && toPlace
-      ? ' <span class="plane-route">· ' + escText(fromPlace) + " → " + escText(toPlace) + "</span>"
-      : "";
-  mainEl.innerHTML = flight + routeHtml;
+  const routeStr = fromPlace && toPlace ? (fromPlace + " → " + toPlace) : "";
 
   const subParts = [];
   if (p.aircraft) subParts.push(p.aircraft);
   if (typeof p.altFt === "number" && p.altFt > 0) subParts.push(p.altFt.toLocaleString() + " ft");
-  const distStr = radar.liveDistMi < 1 ? radar.liveDistMi.toFixed(1) : String(radar.liveDistMi);
-  subParts.push(distStr + " mi away");
-  subEl.textContent = subParts.join(" · ");
+  const subStr = subParts.join(" · ");
 
-  if (metaEl) {
-    const mParts = ["Heading " + compassDirectionName(p.heading)];
-    if (typeof p.speedMph === "number" && p.speedMph > 0) mParts.push(p.speedMph + " mph");
-    mParts.push(radar.rangeMi + " mi map");
-    metaEl.textContent = mParts.join(" · ");
-  }
+  const distStr = dockRadar.liveDistMi < 1 ? dockRadar.liveDistMi.toFixed(1) : String(dockRadar.liveDistMi);
+  const metaParts = [distStr + " mi away", "Heading " + compassDirectionName(p.heading)];
+  if (typeof p.speedMph === "number" && p.speedMph > 0) metaParts.push(p.speedMph + " mph");
+  const metaStr = metaParts.join(" · ");
 
-  pill.classList.add("visible");
+  const targets = [
+    ["dockRadarWrap", dockRadar.svg, "dockPlaneMain", "dockPlaneRoute", "dockPlaneSub", "dockPlaneMeta"],
+    ["floatRadarWrap", fltRadar.svg, "floatPlaneMain", "floatPlaneRoute", "floatPlaneSub", "floatPlaneMeta"],
+  ];
+  targets.forEach(([wId, svg, mId, rId, sId, mtId]) => {
+    const w = document.getElementById(wId);
+    const m = document.getElementById(mId);
+    const r = document.getElementById(rId);
+    const s = document.getElementById(sId);
+    const mt = document.getElementById(mtId);
+    if (w) w.innerHTML = svg;
+    if (m) m.textContent = flight;
+    if (r) r.textContent = routeStr;
+    if (s) s.textContent = subStr;
+    if (mt) mt.textContent = metaStr;
+  });
+
+  if (dockEl) dockEl.classList.add("has-plane");
+  if (fltEl) fltEl.classList.add("has-plane");
 }
 
 async function refreshPlanes() {
@@ -2019,7 +2517,7 @@ async function refreshPlanes() {
       renderPlanes();
     }
   } catch {
-    // Offline or temporarily unreachable — quietly hide or keep last reading
+    // Offline — keep last reading quietly
   }
 }
 
@@ -2034,7 +2532,6 @@ function restartPlanesTimer() {
   planesTimer = setInterval(() => {
     if (!document.hidden && showPlanes) refreshPlanes();
   }, 20000);
-  // Smooth live dead-reckoning glide across the radar map every 500ms between ADS-B refreshes
   planesAnimTimer = setInterval(() => {
     if (!document.hidden && showPlanes && lastPlanesData && lastPlanesData.ok && lastPlanesData.closest) {
       renderPlanes();
@@ -2120,18 +2617,19 @@ function weatherIconSvg(code, isDay) {
 }
 
 function renderWeather(w) {
-  const topEl = document.getElementById("weatherWrap");
-  const ambEl = document.getElementById("ambientWeather");
+  const targets = [
+    document.getElementById("fullWeather"),
+    document.getElementById("dockWeather"),
+    document.getElementById("ambientWeather"),
+  ];
   if (!w || !w.ok || typeof w.temp !== "number") {
-    if (topEl) topEl.innerHTML = "";
-    if (ambEl) ambEl.innerHTML = "";
+    targets.forEach((el) => { if (el) el.innerHTML = ""; });
     return;
   }
   const icon = weatherIconSvg(w.code, w.isDay);
   const cond = w.condition ? " " + w.condition : "";
   const html = '<span class="weather-sep">·</span>' + icon + '<span>' + w.temp + '°' + cond + '</span>';
-  if (topEl) topEl.innerHTML = html;
-  if (ambEl) ambEl.innerHTML = html;
+  targets.forEach((el) => { if (el) el.innerHTML = html; });
 }
 
 async function refreshWeather() {
@@ -2164,18 +2662,9 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     hiddenAt = Date.now();
     clearTimeout(ambientIdleTimer);
-    if (shuffleTimer) {
-      clearInterval(shuffleTimer);
-      shuffleTimer = null;
-    }
-    if (planesTimer) {
-      clearInterval(planesTimer);
-      planesTimer = null;
-    }
-    if (planesAnimTimer) {
-      clearInterval(planesAnimTimer);
-      planesAnimTimer = null;
-    }
+    if (shuffleTimer) { clearInterval(shuffleTimer); shuffleTimer = null; }
+    if (planesTimer) { clearInterval(planesTimer); planesTimer = null; }
+    if (planesAnimTimer) { clearInterval(planesAnimTimer); planesAnimTimer = null; }
     syncWeatherCanvas();
   } else {
     const awayMs = hiddenAt ? Date.now() - hiddenAt : 0;
@@ -2232,19 +2721,21 @@ function updateClock() {
   const now = new Date();
   const timeStr = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const dateStr = now.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
-  document.getElementById("clock").textContent = timeStr;
-  document.getElementById("dateLine").textContent = dateStr;
-  const ac = document.getElementById("ambientClock");
-  const ad = document.getElementById("ambientDate");
-  if (ac) ac.textContent = timeStr;
-  if (ad) ad.textContent = dateStr;
+  ["fullClock", "dockClock", "ambientClock"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = timeStr;
+  });
+  ["fullDate", "dockDate", "ambientDate"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = dateStr;
+  });
 }
 updateClock();
 setInterval(updateClock, 15000);
 
 function tintGlass(hex) {
   const rgb = hexToRgbTuple(hex);
-  return "linear-gradient(135deg, rgba(" + rgb + ",0.58) 0%, rgba(10,15,28,0.74) 100%)";
+  return "linear-gradient(135deg, rgba(" + rgb + ",0.65) 0%, rgba(10,15,28,0.85) 100%)";
 }
 
 function getVisibleInputs() {
@@ -2261,120 +2752,232 @@ function getVisibleInputs() {
     });
 }
 
-const GAMEPAD_SVG = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="15" y1="13" x2="15.01" y2="13"/><line x1="18" y1="11" x2="18.01" y2="11"/><rect x="2" y="6" width="20" height="12" rx="6"/></svg>';
-const HDMI_SVG = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/></svg>';
+const GAMEPAD_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="15" y1="13" x2="15.01" y2="13"/><line x1="18" y1="11" x2="18.01" y2="11"/><rect x="2" y="6" width="20" height="12" rx="6"/></svg>';
+const HDMI_SVG = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/></svg>';
+const CHEVRON_SVG = '<svg class="app-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>';
 
 function renderRows(force) {
   const visInputs = getVisibleInputs();
-  const gridKey = JSON.stringify({ apps: state.apps, visInputs });
+  const split = isSplitLayout();
+  const gridKey = JSON.stringify({ split, apps: state.apps, visInputs });
   if (!force && gridKey === lastGridKey) return;
   lastGridKey = gridKey;
 
-  const appsRowEl = document.getElementById("appsRow");
-  appsRowEl.innerHTML = "";
-  const appNodes = [];
-  (state.apps || []).forEach((app) => {
-    const slot = document.createElement("div");
-    slot.className = "app-slot";
-    slot._glowRgb = appBrandGlowRgb(app);
+  const nextRows = [];
 
-    const tile = document.createElement("div");
-    tile.className = "app-tile";
-    if (app.bannerDataUri) {
-      const img = document.createElement("img");
-      img.className = "app-banner";
-      img.src = app.bannerDataUri;
-      tile.appendChild(img);
-    } else if (app.iconDataUri) {
-      const wrap = document.createElement("div");
-      wrap.className = "app-icon-wrap";
-      wrap.style.background = tintGlass(app.color);
-      const img = document.createElement("img");
-      img.className = "app-icon";
-      img.src = app.iconDataUri;
-      wrap.appendChild(img);
-      tile.appendChild(wrap);
+  if (split) {
+    // ===== SPLIT VIEW (My Google Photos): Vertical Dock Rows =====
+    const appsRowEl = document.getElementById("splitAppsRow");
+    appsRowEl.innerHTML = "";
+    (state.apps || []).forEach((app) => {
+      const card = document.createElement("div");
+      card.className = "app-row-card";
+      card._glowRgb = appBrandGlowRgb(app);
+      card._isSidebarItem = true;
+
+      const thumb = document.createElement("div");
+      thumb.className = "app-thumb";
+      if (app.bannerDataUri) {
+        const img = document.createElement("img");
+        img.className = "app-banner";
+        img.src = app.bannerDataUri;
+        thumb.appendChild(img);
+      } else if (app.iconDataUri) {
+        thumb.style.background = tintGlass(app.color);
+        const img = document.createElement("img");
+        img.className = "app-icon";
+        img.src = app.iconDataUri;
+        thumb.appendChild(img);
+      } else {
+        thumb.style.background = tintGlass(app.color);
+        const mono = document.createElement("div");
+        mono.className = "app-monogram";
+        mono.textContent = (app.name || "?").slice(0, 1).toUpperCase();
+        thumb.appendChild(mono);
+      }
+
+      const name = document.createElement("div");
+      name.className = "app-name";
+      name.textContent = app.name;
+
+      card.appendChild(thumb);
+      card.appendChild(name);
+      card.insertAdjacentHTML("beforeend", CHEVRON_SVG);
+      card._onActivate = () => {
+        showToast("Opening " + app.name + "…");
+        if (bridge) bridge.launchApp(app.pkg);
+      };
+      card.onclick = () => card._onActivate();
+      appsRowEl.appendChild(card);
+      nextRows.push([card]);
+    });
+
+    const inputsRowEl = document.getElementById("splitInputsRow");
+    inputsRowEl.innerHTML = "";
+    if (visInputs.length === 0) {
+      const card = document.createElement("div");
+      card.className = "dock-input-card";
+      card._glowRgb = "56, 189, 248";
+      card._isSidebarItem = true;
+      card.innerHTML = '<div class="input-glyph">' + HDMI_SVG + '</div><div class="input-meta"><div class="input-title">Sync LG Inputs</div><div class="input-sub">Tap to refresh HDMI</div></div>';
+      card._onActivate = () => {
+        showToast("Syncing LG HDMI inputs…");
+        if (bridge) bridge.refreshInputs();
+      };
+      card.onclick = () => card._onActivate();
+      inputsRowEl.appendChild(card);
+      nextRows.push([card]);
     } else {
-      const wrap = document.createElement("div");
-      wrap.className = "app-icon-wrap";
-      wrap.style.background = tintGlass(app.color);
-      const mono = document.createElement("div");
-      mono.className = "app-monogram";
-      mono.textContent = (app.name || "?").slice(0, 1).toUpperCase();
-      wrap.appendChild(mono);
-      tile.appendChild(wrap);
+      visInputs.forEach((inp) => {
+        const card = document.createElement("div");
+        card.className = "dock-input-card";
+        card._glowRgb = inp.isGame ? "99, 102, 241" : "56, 189, 248";
+        card._isSidebarItem = true;
+        const glyph = document.createElement("div");
+        glyph.className = "input-glyph";
+        glyph.innerHTML = inp.isGame ? GAMEPAD_SVG : HDMI_SVG;
+        const meta = document.createElement("div");
+        meta.className = "input-meta";
+        const title = document.createElement("div");
+        title.className = "input-title";
+        title.textContent = inp.label;
+        const sub = document.createElement("div");
+        sub.className = "input-sub";
+        sub.textContent = inp.port;
+        meta.appendChild(title);
+        meta.appendChild(sub);
+        card.appendChild(glyph);
+        card.appendChild(meta);
+        card._onActivate = () => {
+          showToast("Switching to " + inp.label + "…");
+          if (bridge) bridge.switchInput(inp.id);
+        };
+        card.onclick = () => card._onActivate();
+        inputsRowEl.appendChild(card);
+        nextRows.push([card]);
+      });
     }
 
-    const name = document.createElement("div");
-    name.className = "app-name";
-    name.textContent = app.name;
-
-    slot.appendChild(tile);
-    slot.appendChild(name);
-    slot._onActivate = () => {
-      showToast("Opening " + app.name + "…");
-      if (bridge) bridge.launchApp(app.pkg);
-    };
-    slot.onclick = () => slot._onActivate();
-    appsRowEl.appendChild(slot);
-    appNodes.push(slot);
-  });
-
-  const inputsRowEl = document.getElementById("inputsRow");
-  inputsRowEl.innerHTML = "";
-  const inputNodes = [];
-  if (visInputs.length === 0) {
-    const card = document.createElement("div");
-    card.className = "input-card";
-    card._glowRgb = "56, 189, 248";
-    card.innerHTML = '<div class="input-glyph">' + HDMI_SVG + '</div><div class="input-meta"><div class="input-title">Connect / Refresh LG Inputs</div><div class="input-sub">Tap to pair or sync HDMI devices</div></div>';
-    card._onActivate = () => {
-      showToast("Syncing LG HDMI inputs…");
-      if (bridge) bridge.refreshInputs();
-    };
-    card.onclick = () => card._onActivate();
-    inputsRowEl.appendChild(card);
-    inputNodes.push(card);
+    const utilRow1Nodes = Array.from(document.querySelectorAll("#splitUtilRow1 .util-btn"));
+    const utilRow2Nodes = Array.from(document.querySelectorAll("#splitUtilRow2 .util-btn"));
+    [...utilRow1Nodes, ...utilRow2Nodes].forEach((btn) => {
+      btn._glowRgb = "56, 189, 248";
+      btn._onActivate = () => handleUtility(btn.dataset.action);
+      btn.onclick = () => btn._onActivate();
+    });
+    nextRows.push(utilRow1Nodes);
+    nextRows.push(utilRow2Nodes);
   } else {
-    visInputs.forEach((inp) => {
+    // ===== FULL-BLEED (Landscapes, Museum, Live Earth, Living Sky): Horizontal Shelf Rows =====
+    const appsRowEl = document.getElementById("fullAppsRow");
+    appsRowEl.innerHTML = "";
+    const appNodes = [];
+    (state.apps || []).forEach((app) => {
+      const slot = document.createElement("div");
+      slot.className = "app-slot";
+      slot._glowRgb = appBrandGlowRgb(app);
+
+      const tile = document.createElement("div");
+      tile.className = "app-tile";
+      if (app.bannerDataUri) {
+        const img = document.createElement("img");
+        img.className = "app-banner";
+        img.src = app.bannerDataUri;
+        tile.appendChild(img);
+      } else if (app.iconDataUri) {
+        const wrap = document.createElement("div");
+        wrap.className = "app-icon-wrap";
+        wrap.style.background = tintGlass(app.color);
+        const img = document.createElement("img");
+        img.className = "app-icon";
+        img.src = app.iconDataUri;
+        wrap.appendChild(img);
+        tile.appendChild(wrap);
+      } else {
+        const wrap = document.createElement("div");
+        wrap.className = "app-icon-wrap";
+        wrap.style.background = tintGlass(app.color);
+        const mono = document.createElement("div");
+        mono.className = "app-monogram";
+        mono.textContent = (app.name || "?").slice(0, 1).toUpperCase();
+        wrap.appendChild(mono);
+        tile.appendChild(wrap);
+      }
+
+      const name = document.createElement("div");
+      name.className = "app-name";
+      name.textContent = app.name;
+
+      slot.appendChild(tile);
+      slot.appendChild(name);
+      slot._onActivate = () => {
+        showToast("Opening " + app.name + "…");
+        if (bridge) bridge.launchApp(app.pkg);
+      };
+      slot.onclick = () => slot._onActivate();
+      appsRowEl.appendChild(slot);
+      appNodes.push(slot);
+    });
+    if (appNodes.length) nextRows.push(appNodes);
+
+    const inputsRowEl = document.getElementById("fullInputsRow");
+    inputsRowEl.innerHTML = "";
+    const inputNodes = [];
+    if (visInputs.length === 0) {
       const card = document.createElement("div");
-      card.className = "input-card";
-      card._glowRgb = inp.isGame ? "99, 102, 241" : "56, 189, 248";
-      const glyph = document.createElement("div");
-      glyph.className = "input-glyph";
-      glyph.innerHTML = inp.isGame ? GAMEPAD_SVG : HDMI_SVG;
-      const meta = document.createElement("div");
-      meta.className = "input-meta";
-      const title = document.createElement("div");
-      title.className = "input-title";
-      title.textContent = inp.label;
-      const sub = document.createElement("div");
-      sub.className = "input-sub";
-      sub.textContent = inp.port;
-      meta.appendChild(title);
-      meta.appendChild(sub);
-      card.appendChild(glyph);
-      card.appendChild(meta);
+      card.className = "full-input-card";
+      card._glowRgb = "56, 189, 248";
+      card.innerHTML = '<div class="input-glyph">' + HDMI_SVG + '</div><div class="input-meta"><div class="input-title">Sync LG Inputs</div><div class="input-sub">Tap to refresh HDMI</div></div>';
       card._onActivate = () => {
-        showToast("Switching to " + inp.label + "…");
-        if (bridge) bridge.switchInput(inp.id);
+        showToast("Syncing LG HDMI inputs…");
+        if (bridge) bridge.refreshInputs();
       };
       card.onclick = () => card._onActivate();
       inputsRowEl.appendChild(card);
       inputNodes.push(card);
+    } else {
+      visInputs.forEach((inp) => {
+        const card = document.createElement("div");
+        card.className = "full-input-card";
+        card._glowRgb = inp.isGame ? "99, 102, 241" : "56, 189, 248";
+        const glyph = document.createElement("div");
+        glyph.className = "input-glyph";
+        glyph.innerHTML = inp.isGame ? GAMEPAD_SVG : HDMI_SVG;
+        const meta = document.createElement("div");
+        meta.className = "input-meta";
+        const title = document.createElement("div");
+        title.className = "input-title";
+        title.textContent = inp.label;
+        const sub = document.createElement("div");
+        sub.className = "input-sub";
+        sub.textContent = inp.port;
+        meta.appendChild(title);
+        meta.appendChild(sub);
+        card.appendChild(glyph);
+        card.appendChild(meta);
+        card._onActivate = () => {
+          showToast("Switching to " + inp.label + "…");
+          if (bridge) bridge.switchInput(inp.id);
+        };
+        card.onclick = () => card._onActivate();
+        inputsRowEl.appendChild(card);
+        inputNodes.push(card);
+      });
+    }
+    nextRows.push(inputNodes);
+
+    const utilNodes = Array.from(document.querySelectorAll("#fullUtilRow .full-util-btn"));
+    utilNodes.forEach((btn) => {
+      btn._glowRgb = "56, 189, 248";
+      btn._onActivate = () => handleUtility(btn.dataset.action);
+      btn.onclick = () => btn._onActivate();
     });
+    nextRows.push(utilNodes);
   }
 
-  const utilNodes = Array.from(document.querySelectorAll("#utilRow .util-btn"));
-  utilNodes.forEach((btn) => {
-    btn._glowRgb = "56, 189, 248";
-    btn._onActivate = () => handleUtility(btn.dataset.action);
-    btn.onclick = () => btn._onActivate();
-  });
-
-  rows = [appNodes, inputNodes, utilNodes];
-  focusRow = Math.min(focusRow, rows.length - 1);
-  focusCol = Math.min(focusCol, Math.max(0, rows[focusRow].length - 1));
+  rows = nextRows;
+  focusRow = Math.min(focusRow, Math.max(0, rows.length - 1));
+  focusCol = Math.min(focusCol, Math.max(0, (rows[focusRow] || []).length - 1));
   applyFocus();
 }
 
@@ -2512,10 +3115,12 @@ function openStatusModal() {
   const pre = document.createElement("pre");
   pre.className = "modal-pre";
   const curPool = getActivePool();
+  const curPlace = currentPhotoMeta && currentPhotoMeta.base && photoPlaceCache[currentPhotoMeta.base];
+  const curLabel = curPlace || (currentPhotoMeta && (currentPhotoMeta.dateLabel || currentPhotoMeta.location)) || "Photo";
   const wpInfo = currentPhotoMeta
-    ? ((currentPhotoMeta.location || "Photo") + " (" + curPool.length + " in " + backdropMode + ")")
+    ? (curLabel + " (" + curPool.length + " in " + backdropMode + ")")
     : ("Loading (" + curPool.length + " in " + backdropMode + ")");
-  const nextInfo = preloadedItem ? ("Ready: " + (preloadedItem.location || "Photo")) : "Preloading…";
+  const nextInfo = preloadedItem ? ("Ready: " + (preloadedItem.dateLabel || preloadedItem.location || "Photo")) : "Preloading…";
   const weatherInfo = lastWeatherData && lastWeatherData.ok
     ? (lastWeatherData.temp + "°" + lastWeatherData.unit + " " + lastWeatherData.condition + (lastWeatherData.city ? " (" + lastWeatherData.city + ")" : ""))
     : "Unavailable";
@@ -2525,7 +3130,7 @@ function openStatusModal() {
     " | Accessibility: " + (state.a11yConnected ? "ON" : "OFF") +
     "\\nHome Override: " + (state.overrideHome ? "ON" : "Paused") +
     " | LG IP: " + (state.lgIp || "(not set)") +
-    "\\nDisplay Mode: " + backdropMode + " | Weather: " + weatherInfo +
+    "\\nDisplay Mode: " + backdropMode + " (" + (isSplitLayout() ? "Split View" : "Full-Bleed") + ") | Weather: " + weatherInfo +
     "\\nNow Showing: " + wpInfo +
     "\\nNext Up: " + nextInfo + (lastPhotoError ? (" | Last skip: " + lastPhotoError) : "") +
     "\\n\\nRecent Log (newest at bottom):\\n" + (state.logs || "(no logs yet)");
@@ -2591,8 +3196,13 @@ window.addEventListener("keydown", (e) => {
   }
   e.preventDefault();
 
+  // In full-screen Frame mode: Right arrow skips to next photo; any other key returns!
   if (ambientMode) {
-    setAmbientMode(false);
+    if (k === "ArrowRight") {
+      advanceWallpaper(true);
+    } else {
+      setAmbientMode(false);
+    }
     return;
   }
 
@@ -2620,13 +3230,21 @@ window.addEventListener("keydown", (e) => {
     return;
   }
 
+  const curRow = rows[focusRow] || [];
+  const curNode = curRow[focusCol];
+
   if (k === "ArrowRight") {
-    const len = rows[focusRow].length;
-    if (len > 0) focusCol = Math.min(len - 1, focusCol + 1);
-    applyFocus();
+    if (curRow.length > 1 && focusCol < curRow.length - 1) {
+      focusCol += 1;
+      applyFocus();
+    } else if (curNode && curNode._isSidebarItem) {
+      setAmbientMode(true);
+    }
   } else if (k === "ArrowLeft") {
-    focusCol = Math.max(0, focusCol - 1);
-    applyFocus();
+    if (focusCol > 0) {
+      focusCol -= 1;
+      applyFocus();
+    }
   } else if (k === "ArrowDown") {
     if (focusRow < rows.length - 1) {
       focusRow += 1;
@@ -2637,13 +3255,10 @@ window.addEventListener("keydown", (e) => {
     if (focusRow > 0) {
       focusRow -= 1;
       focusCol = Math.min(focusCol, Math.max(0, rows[focusRow].length - 1));
-      applyFocus();
-    } else {
-      setAmbientMode(true);
     }
+    applyFocus();
   } else if (k === "Enter" || k === " ") {
-    const node = rows[focusRow] && rows[focusRow][focusCol];
-    if (node && node._onActivate) node._onActivate();
+    if (curNode && curNode._onActivate) curNode._onActivate();
   }
 });
 
@@ -2734,6 +3349,7 @@ export function renderTvHomeHtml(workerOrigin: string, photosToken = ""): string
   const prefsUrl = safeOrigin ? `${safeOrigin}/tv-prefs.json` : "";
   const planesUrl = safeOrigin ? `${safeOrigin}/planes.json` : "";
   const photosUrl = safeOrigin && photosToken ? `${safeOrigin}/my-photos.json?k=${encodeURIComponent(photosToken)}` : "";
+  const photoMetaUrl = safeOrigin && photosToken ? `${safeOrigin}/my-photo-meta.json?k=${encodeURIComponent(photosToken)}` : "";
   return RAW_TV_HOME_HTML
     .replace(/__TV_HOME_VER__/g, () => TV_HOME_VERSION)
     .replace(/__TV_HOME_UPDATED__/g, () => TV_HOME_UPDATED)
@@ -2742,6 +3358,7 @@ export function renderTvHomeHtml(workerOrigin: string, photosToken = ""): string
     .replace(/__TV_PREFS_URL__/g, () => prefsUrl)
     .replace(/__PLANES_URL__/g, () => planesUrl)
     .replace(/__PHOTOS_FEED_URL__/g, () => photosUrl)
+    .replace(/__PHOTO_META_URL__/g, () => photoMetaUrl)
     .replace(/__EMBEDDED_CURATED_JSON__/g, () => EMBEDDED_CURATED_JSON)
     .replace(/__EMBEDDED_MUSEUM_JSON__/g, () => EMBEDDED_MUSEUM_JSON)
     .replace(/__EMBEDDED_EARTH_JSON__/g, () => EMBEDDED_EARTH_JSON)

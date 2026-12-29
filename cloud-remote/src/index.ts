@@ -1,5 +1,5 @@
 import { clearSessionCookie, createSessionCookie, deriveScopedToken, timingSafeEqualStr, verifySession } from "./auth";
-import { getGooglePhotosFeed } from "./google-photos";
+import { getGooglePhotosFeed, resolvePhotoPlace } from "./google-photos";
 import { Env, TvHub } from "./hub";
 import { getOverheadPlanes } from "./planes";
 import { renderTvHomeHtml, TV_HOME_VERSION } from "./tv-home";
@@ -139,6 +139,43 @@ export default {
           "Access-Control-Allow-Origin": "https://tv-freedom.local",
         },
       });
+    }
+
+    // Authenticated on-demand EXIF GPS location lookup for a single Google Photo
+    if (request.method === "GET" && path === "/my-photo-meta.json") {
+      let authed = await verifySession(request, env.SESSION_SECRET);
+      if (!authed && env.SESSION_SECRET) {
+        const k = url.searchParams.get("k") || "";
+        const expected = await deriveScopedToken(env.SESSION_SECRET, "my-photos");
+        if (k && expected) {
+          authed = await timingSafeEqualStr(k, expected);
+        }
+      }
+      if (!authed) {
+        return Response.json(
+          { ok: false, error: "Unauthorized" },
+          {
+            status: 401,
+            headers: {
+              ...securityHeaders("application/json"),
+              "Access-Control-Allow-Origin": "https://tv-freedom.local",
+            },
+          }
+        );
+      }
+
+      const base = url.searchParams.get("u") || "";
+      const place = await resolvePhotoPlace(base);
+      return Response.json(
+        { ok: true, place },
+        {
+          headers: {
+            "Cache-Control": "private, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+            "Access-Control-Allow-Origin": "https://tv-freedom.local",
+          },
+        }
+      );
     }
 
     // TV display preferences (backdropMode + showPlanes synced from iPhone remote; zero sensitive data)
