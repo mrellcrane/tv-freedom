@@ -634,7 +634,7 @@ export function renderAppHtml(authenticated: boolean): string {
 
       <!-- Smart Power + Volume (Hold Vol + / − to repeat) -->
       <div class="control-bar">
-        <button id="powerBtn" class="power-toggle is-on" aria-label="Power" title="Toggle TV Power" onclick="togglePower()">⏻</button>
+        <button id="powerBtn" class="power-toggle" aria-label="Power" title="Toggle TV Power" onclick="togglePower()">⏻</button>
         <button class="repeat-btn" data-repeat-cmd="lg_volume_down" data-repeat-ms="210" aria-label="Volume Down">Vol −</button>
         <button id="muteBtn" onclick="toggleMute()">Mute</button>
         <button class="repeat-btn" data-repeat-cmd="lg_volume_up" data-repeat-ms="210" aria-label="Volume Up">Vol +</button>
@@ -850,6 +850,8 @@ const STATE = {
   onnConnected: false,
   heartbeat: null,
   heartbeatAgeSec: null,
+  lastStateAt: 0,
+  stateSyncPromise: null,
   inputs: [],
   volume: null,
   installedApps: [],
@@ -858,6 +860,11 @@ const STATE = {
   sleepTimerEndsAt: null,
   sleepTickTimer: null,
   ws: null,
+  wsReconnectTimer: null,
+  wsPingTimer: null,
+  lastHiddenAt: 0,
+  lastResumeAt: 0,
+  resumeBound: false,
   toastTimer: null,
 };
 
@@ -874,18 +881,38 @@ function haptic() {
 }
 
 async function api(path, opts = {}) {
-  const res = await fetch(path, {
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
-    ...opts,
-  });
-  if (res.status === 401) {
-    STATE.authenticated = false;
-    document.getElementById("loginView").classList.remove("hidden");
-    document.getElementById("remoteView").classList.add("hidden");
-    throw new Error("Session expired — please sign in again");
+  const { timeoutMs = 15000, headers: extraHeaders, ...fetchOpts } = opts;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    try {
+      const res = await fetch(path, {
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", ...(extraHeaders || {}) },
+        ...fetchOpts,
+        ...(ctrl ? { signal: ctrl.signal } : {}),
+      });
+      if (timer) clearTimeout(timer);
+      if (res.status === 401) {
+        STATE.authenticated = false;
+        document.getElementById("loginView").classList.remove("hidden");
+        document.getElementById("remoteView").classList.add("hidden");
+        throw new Error("Session expired — please sign in again");
+      }
+      return res.json();
+    } catch (err) {
+      if (timer) clearTimeout(timer);
+      const isAbort = err && err.name === "AbortError";
+      // iOS standalone PWAs often fail the very first fetch right after resuming from background
+      // with a stale HTTP/2 or TLS socket ("Load failed"). Retry once cleanly on network error.
+      if (attempt === 0 && !isAbort && err instanceof TypeError) {
+        await new Promise((r) => setTimeout(r, 250));
+        continue;
+      }
+      if (isAbort) throw new Error("Request timed out");
+      throw err;
+    }
   }
-  return res.json();
 }
 
 document.getElementById("loginForm").addEventListener("submit", async (e) => {
@@ -915,8 +942,11 @@ document.getElementById("loginForm").addEventListener("submit", async (e) => {
 });
 
 async function logout() {
+  STATE.authenticated = false;
+  clearTimeout(STATE.wsReconnectTimer);
+  clearTimeout(STATE.wsPingTimer);
   await fetch("/api/logout", { method: "POST", credentials: "same-origin" });
-  if (STATE.ws) { STATE.ws.close(); STATE.ws = null; }
+  if (STATE.ws) { try { STATE.ws.close(); } catch {} STATE.ws = null; }
   closeSettings();
   document.getElementById("remoteView").classList.add("hidden");
   document.getElementById("loginView").classList.remove("hidden");
@@ -972,9 +1002,22 @@ let lastAutoInputsAt = 0;
 let lastAutoVolAt = 0;
 const AUTO_LG_REFRESH_COOLDOWN_MS = 5000;
 
+async function ensureFreshState(maxWaitMs = 2500) {
+  if (STATE.lastStateAt && Date.now() - STATE.lastStateAt <= 4000) return;
+  const syncP = STATE.stateSyncPromise || refreshAll(true);
+  try {
+    await Promise.race([
+      syncP,
+      new Promise((resolve) => setTimeout(resolve, maxWaitMs)),
+    ]);
+  } catch {}
+}
+
 async function togglePower() {
   if (Date.now() < powerBusyUntil) return;
-  powerBusyUntil = Date.now() + 2000;
+  powerBusyUntil = Date.now() + 2500;
+  // On iPhone PWA cold start or resume from background, refresh state before deciding ON vs OFF
+  await ensureFreshState(2500);
   const tvIsOn = Boolean(STATE.heartbeat?.lgRegistered);
   if (tvIsOn) {
     wakingTv = false;
@@ -997,8 +1040,25 @@ async function powerOn() {
     return;
   }
 
-  // Step 1 (~3.2s): If first wake did not flip screen interactive yet, send one clean wake_screen retry
+  // Step 1 (~2.6s): Pull fresh state in case the live WS was still reconnecting after PWA resume
   setTimeout(async () => {
+    if (runId !== powerOnRunId || !wakingTv) return;
+    if (!STATE.heartbeat?.lgRegistered) {
+      await refreshAll(true);
+    }
+    if (runId !== powerOnRunId || !wakingTv) return;
+    if (STATE.heartbeat?.lgRegistered) {
+      wakingTv = false;
+      showToast("TV is on");
+    }
+  }, 2600);
+
+  // Step 2 (~5.5s): Retry wake if Onn is still asleep, or nudge LG connect if awake
+  setTimeout(async () => {
+    if (runId !== powerOnRunId || !wakingTv) return;
+    if (!STATE.heartbeat?.lgRegistered) {
+      await refreshAll(true);
+    }
     if (runId !== powerOnRunId || !wakingTv) return;
     if (STATE.heartbeat?.lgRegistered) {
       wakingTv = false;
@@ -1007,16 +1067,7 @@ async function powerOn() {
     }
     if (STATE.heartbeat?.isInteractive === false) {
       showToast("Retrying wake…");
-      await sendCmd("wake_screen", {}, true);
-    }
-  }, 3200);
-
-  // Step 2 (~6.2s): Only ask Onn to connect LG if Onn hasn't already auto-connected on SCREEN_ON
-  setTimeout(async () => {
-    if (runId !== powerOnRunId || !wakingTv) return;
-    if (STATE.heartbeat?.lgRegistered) {
-      wakingTv = false;
-      showToast("TV is on");
+      await sendCmd("wake_all", {}, true);
       return;
     }
     const st = STATE.heartbeat?.lgState;
@@ -1024,22 +1075,31 @@ async function powerOn() {
       showToast("Connecting LG TV…");
       await sendCmd("lg_connect", {}, true);
     }
-  }, 6200);
+  }, 5500);
 
-  // Step 3 (~9.5s): Final gentle state check if still waiting
+  // Step 3 (~9.0s): Final gentle state check if still waiting
   setTimeout(() => {
     if (runId !== powerOnRunId || !wakingTv) return;
     wakingTv = false;
     if (!STATE.heartbeat?.lgRegistered) {
       refreshAll(true);
     }
-  }, 9500);
+  }, 9000);
 }
 
 async function powerOff() {
   showToast("Turning TV off…");
   const r = await sendCmd("lg_power_off", {}, true);
-  if (!r.ok) showToast(r.error || "Power off failed", true);
+  if (r.ok) {
+    // Optimistically reflect OFF immediately so backgrounding the PWA right away never leaves stale ON state
+    if (STATE.heartbeat) {
+      STATE.heartbeat = { ...STATE.heartbeat, lgRegistered: false, lgState: "disconnected" };
+      renderAll();
+    }
+  } else {
+    showToast(r.error || "Power off failed", true);
+    refreshAll(true);
+  }
 }
 
 async function toggleMute() {
@@ -1068,35 +1128,44 @@ async function refreshVolume(silent = true, force = false) {
 }
 
 async function refreshAll(silent = false) {
-  try {
-    const s = await api("/api/state");
-    applyState(s);
-    if (s.onnConnected) {
-      const hb = s.heartbeat;
-      if (hb?.lgRegistered) {
-        refreshVolume(true, !silent);
-        if (!silent || !s.inputs || s.inputs.length === 0) {
-          refreshInputs(true, !silent);
+  if (silent && STATE.stateSyncPromise) return STATE.stateSyncPromise;
+  const run = (async () => {
+    try {
+      const s = await api("/api/state", { timeoutMs: 8000 });
+      applyState(s);
+      if (s.onnConnected) {
+        const hb = s.heartbeat;
+        if (hb?.lgRegistered) {
+          refreshVolume(true, !silent);
+          if (!silent || !s.inputs || s.inputs.length === 0) {
+            refreshInputs(true, !silent);
+          }
+        } else if (
+          hb?.isInteractive === true &&
+          hb?.lgIp &&
+          hb?.lgHasClientKey &&
+          hb?.lgState !== "connecting" &&
+          hb?.lgState !== "registering"
+        ) {
+          // Only auto-connect LG when the Onn is actually awake (avoids 10s timeouts while TV is off)
+          sendCmd("lg_connect", {}, true);
         }
-      } else if (
-        hb?.isInteractive === true &&
-        hb?.lgIp &&
-        hb?.lgHasClientKey &&
-        hb?.lgState !== "connecting" &&
-        hb?.lgState !== "registering"
-      ) {
-        // Only auto-connect LG when the Onn is actually awake (avoids 10s timeouts while TV is off)
-        sendCmd("lg_connect", {}, true);
       }
+      if (!silent) showToast("Synced");
+    } catch (err) {
+      if (!silent) showToast(err.message || String(err), true);
     }
-    if (!silent) showToast("Synced");
-  } catch (err) {
-    if (!silent) showToast(err.message || String(err), true);
-  }
+  })();
+  STATE.stateSyncPromise = run;
+  run.finally(() => {
+    if (STATE.stateSyncPromise === run) STATE.stateSyncPromise = null;
+  });
+  return run;
 }
 
 function applyState(s) {
   if (!s || !s.ok) return;
+  STATE.lastStateAt = Date.now();
   STATE.onnConnected = Boolean(s.onnConnected);
   STATE.heartbeat = s.heartbeat || null;
   STATE.heartbeatAgeSec = s.heartbeatAgeSec ?? null;
@@ -1855,11 +1924,25 @@ async function saveLgConfig() {
 /* Live WebSocket to Durable Object */
 function connectLiveWs() {
   if (!STATE.authenticated) return;
-  if (STATE.ws) { try { STATE.ws.close(); } catch {} }
+  clearTimeout(STATE.wsReconnectTimer);
+  STATE.wsReconnectTimer = null;
+  clearTimeout(STATE.wsPingTimer);
+  STATE.wsPingTimer = null;
+  if (STATE.ws) {
+    const old = STATE.ws;
+    STATE.ws = null;
+    try { old.close(); } catch {}
+  }
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(proto + "//" + location.host + "/api/live");
   STATE.ws = ws;
   ws.onmessage = (ev) => {
+    if (STATE.ws !== ws) return;
+    if (ev.data === "pong") {
+      clearTimeout(STATE.wsPingTimer);
+      STATE.wsPingTimer = null;
+      return;
+    }
     try {
       const msg = JSON.parse(ev.data);
       if (msg.type === "state") applyState(msg.state);
@@ -1868,6 +1951,7 @@ function connectLiveWs() {
         renderAll();
       } else if (msg.type === "heartbeat") {
         const wasLgReady = Boolean(STATE.heartbeat?.lgRegistered);
+        STATE.lastStateAt = Date.now();
         STATE.onnConnected = Boolean(msg.onnConnected);
         STATE.heartbeat = msg.heartbeat;
         renderAll();
@@ -1897,8 +1981,67 @@ function connectLiveWs() {
     } catch {}
   };
   ws.onclose = () => {
-    if (STATE.authenticated) setTimeout(connectLiveWs, 3000);
+    if (STATE.ws !== ws) return;
+    STATE.ws = null;
+    clearTimeout(STATE.wsPingTimer);
+    STATE.wsPingTimer = null;
+    if (STATE.authenticated && !document.hidden) {
+      clearTimeout(STATE.wsReconnectTimer);
+      STATE.wsReconnectTimer = setTimeout(connectLiveWs, 2500);
+    }
   };
+}
+
+function handleAppResume(forceWs = false) {
+  if (!STATE.authenticated) return;
+  const now = Date.now();
+  if (!forceWs && now - STATE.lastResumeAt < 600) return;
+  STATE.lastResumeAt = now;
+
+  const hiddenForMs = STATE.lastHiddenAt ? (now - STATE.lastHiddenAt) : 0;
+  STATE.lastHiddenAt = 0;
+
+  // Always pull fresh state so Power button & status pills reflect live TV state immediately
+  refreshAll(true);
+
+  const ws = STATE.ws;
+  if (forceWs || !ws || ws.readyState !== WebSocket.OPEN || hiddenForMs >= 4000) {
+    connectLiveWs();
+    return;
+  }
+
+  // Probe existing socket with lightweight ping (Durable Object auto-responds "pong")
+  clearTimeout(STATE.wsPingTimer);
+  try {
+    ws.send("ping");
+    STATE.wsPingTimer = setTimeout(() => {
+      STATE.wsPingTimer = null;
+      if (STATE.authenticated && !document.hidden) connectLiveWs();
+    }, 1500);
+  } catch {
+    connectLiveWs();
+  }
+}
+
+function bindResumeHandlers() {
+  if (STATE.resumeBound) return;
+  STATE.resumeBound = true;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      STATE.lastHiddenAt = Date.now();
+    } else {
+      handleAppResume(false);
+    }
+  });
+  window.addEventListener("pageshow", (e) => {
+    handleAppResume(Boolean(e.persisted));
+  });
+  window.addEventListener("focus", () => {
+    if (!document.hidden) handleAppResume(false);
+  });
+  window.addEventListener("online", () => {
+    handleAppResume(true);
+  });
 }
 
 function bootRemote() {
@@ -1907,6 +2050,7 @@ function bootRemote() {
   setNavMode(savedNav);
   initTouchpad();
   initHoldRepeat();
+  bindResumeHandlers();
   refreshAll(true);
   connectLiveWs();
 }

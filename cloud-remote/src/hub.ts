@@ -376,6 +376,35 @@ export class TvHub extends DurableObject<Env> {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  /**
+   * Reliably wakes the Onn 4K Plus (and triggers LG TV HDMI-CEC One Touch Play) on the first tap.
+   * On Onn APK v0.2.1+, MainActivity clears setTurnScreenOn(false) onStop() to prevent standby
+   * auto-wakes. When waking from Deep Doze, the first wake_all intent delivers onNewIntent() which
+   * re-arms setTurnScreenOn(true) for 2.5s; a second wake_screen pulse ~550ms later lands inside
+   * that armed window so ActivityTaskManager immediately turns the display on.
+   */
+  private async wakeOnnReliably(): Promise<Record<string, unknown>> {
+    const t0 = Date.now();
+    const first = await this.sendOnnCommand("wake_all", {});
+    if (!first.ok) return first;
+
+    await this.delay(550);
+    const hb1 = await this.ctx.storage.get<Record<string, unknown>>("lastHeartbeat");
+    if (hb1?.isInteractive === true) {
+      return { ...first, wakePulses: 1, rttMs: Date.now() - t0 };
+    }
+
+    await this.sendOnnCommand("wake_screen", {});
+    await this.delay(750);
+    const hb2 = await this.ctx.storage.get<Record<string, unknown>>("lastHeartbeat");
+    if (hb2?.isInteractive === true) {
+      return { ...first, wakePulses: 2, rttMs: Date.now() - t0 };
+    }
+
+    await this.sendOnnCommand("wake_screen", {});
+    return { ...first, wakePulses: 3, rttMs: Date.now() - t0 };
+  }
+
   private async handleSmartLaunchApp(pkg: string): Promise<Record<string, unknown>> {
     const t0 = Date.now();
     const [cfg, hb, inputs] = await Promise.all([
@@ -393,10 +422,10 @@ export class TvHub extends DurableObject<Env> {
 
     if (!lgRegistered && !isInteractive) {
       // TV is off: wake Onn + LG TV via HDMI-CEC One Touch Play, then launch app
-      const w = await this.sendOnnCommand("wake_all", {});
+      const w = await this.wakeOnnReliably();
       if (!w.ok) return w;
       wokeTv = true;
-      await this.delay(1100);
+      await this.delay(700);
     } else if (lgRegistered && (!isInteractive || isOnnActive === false)) {
       // TV is on another HDMI input (e.g. Switch 2): switch LG back to Onn + wake Onn
       if (onnInputId) {
@@ -427,7 +456,7 @@ export class TvHub extends DurableObject<Env> {
     }
 
     // TV is asleep/off: wake TV via Onn CEC, wait for LG SSAP to register, then switch input
-    const w = await this.sendOnnCommand("wake_all", {});
+    const w = await this.wakeOnnReliably();
     if (!w.ok) return w;
 
     let lgReady = false;
@@ -877,6 +906,18 @@ export class TvHub extends DurableObject<Env> {
         if (!clean.ok) return Response.json({ ok: false, error: clean.error });
         const res = await this.handleSmartSwitchInput(String(clean.args.inputId || ""));
         return Response.json(res);
+      }
+      if (rawCmd === "wake_all") {
+        let p = this.inFlight.get("wake_all_reliable");
+        if (!p) {
+          p = this.wakeOnnReliably().finally(() => {
+            if (this.inFlight.get("wake_all_reliable") === p) {
+              this.inFlight.delete("wake_all_reliable");
+            }
+          });
+          this.inFlight.set("wake_all_reliable", p);
+        }
+        return Response.json(await p);
       }
       if (rawCmd === "lg_power_off") {
         await this.cancelSleepTimerQuietly();
