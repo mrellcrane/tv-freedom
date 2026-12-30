@@ -18,6 +18,9 @@ export interface PersonalPhotoItem {
   portrait: boolean;
   dateLabel: string;
   location: string;
+  mediaType?: "video";
+  videoUrls?: string[];
+  durationSec?: number;
 }
 
 export interface PersonalPhotosFeed {
@@ -25,6 +28,7 @@ export interface PersonalPhotosFeed {
   configured: boolean;
   albumTitle: string;
   count: number;
+  videoCount?: number;
   totalReported?: number;
   pagesFetched?: number;
   truncated?: boolean;
@@ -78,6 +82,27 @@ function formatPhotoDate(utcMs: number, tzOffsetMs: number): string {
   return `${mon} ${day}, ${yr}`;
 }
 
+function extractEntryExtensions(entry: unknown[]): Record<string, unknown> | null {
+  for (let i = entry.length - 1; i >= 2; i--) {
+    const candidate = entry[i];
+    if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+      return candidate as Record<string, unknown>;
+    }
+  }
+  return null;
+}
+
+function buildVideoStreamUrls(base: string, width: number, height: number): string[] {
+  const shortSide = Math.min(width, height);
+  if (shortSide >= 1080) {
+    return [`${base}=m37`, `${base}=m22`, `${base}=m18`];
+  }
+  if (shortSide >= 720) {
+    return [`${base}=m22`, `${base}=m18`];
+  }
+  return [`${base}=m18`];
+}
+
 function appendItemsFromList(
   list: unknown[],
   albumTitle: string,
@@ -100,6 +125,16 @@ function appendItemsFromList(
     const sizedUrl = portrait ? `${base}=w1600-h1440` : `${base}=w2560-h1440`;
     const ts = typeof entry[2] === "number" ? entry[2] : NaN;
     const tz = typeof entry[4] === "number" ? entry[4] : 0;
+
+    // Extension 76647426 = real video metadata ([durationMs, ...]).
+    // Extension 146008172 = iPhone Live Photo / Motion Photo (intentionally kept as crisp still photo).
+    const ext = extractEntryExtensions(entry);
+    const videoExt = ext && Array.isArray(ext["76647426"]) ? (ext["76647426"] as unknown[]) : null;
+    const isLivePhoto = Boolean(ext && ext["146008172"]);
+    const isVideo = Boolean(videoExt && !isLivePhoto);
+    const rawDurMs = isVideo && videoExt && typeof videoExt[0] === "number" ? videoExt[0] : NaN;
+    const durationSec = Number.isFinite(rawDurMs) && rawDurMs > 0 ? Math.max(1, Math.round(rawDurMs / 1000)) : undefined;
+
     out.push({
       url: sizedUrl,
       base,
@@ -108,6 +143,13 @@ function appendItemsFromList(
       portrait,
       dateLabel: formatPhotoDate(ts, tz),
       location: albumTitle,
+      ...(isVideo
+        ? {
+            mediaType: "video" as const,
+            videoUrls: buildVideoStreamUrls(base, w, h),
+            ...(durationSec !== undefined ? { durationSec } : {}),
+          }
+        : {}),
     });
     added++;
   }
@@ -399,12 +441,14 @@ export async function getGooglePhotosFeed(albumUrl: string, forceRefresh = false
       if (items.length > 0) pagesFetched = 1;
     }
 
+    const videoCount = items.reduce((n, it) => n + (it.mediaType === "video" ? 1 : 0), 0);
     const truncated = Boolean(nextPageToken && (pagesFetched >= MAX_PAGES || items.length >= MAX_PHOTOS));
     const feed: PersonalPhotosFeed = {
       ok: true,
       configured: true,
       albumTitle,
       count: items.length,
+      videoCount,
       ...(totalReported !== undefined ? { totalReported } : {}),
       pagesFetched,
       ...(truncated ? { truncated } : {}),

@@ -16,7 +16,7 @@ import { LIVE_EARTH_VIEWS, MOOD_LANDSCAPES, MUSEUM_ARTWORKS } from "./backdrops"
 import { CURATED_WALLPAPERS } from "./wallpapers";
 
 /** Update this timestamp whenever deploying a new TV Home UI (version hash updates automatically). */
-export const TV_HOME_UPDATED = "Dec 29, 12:45 PM";
+export const TV_HOME_UPDATED = "Dec 29, 4:10 PM";
 
 function computeVersionHash(str: string): string {
   let h = 2166136261;
@@ -221,6 +221,28 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       -webkit-backface-visibility: hidden;
     }
     .bg-slot.is-portrait .bg-img {
+      object-fit: contain;
+      padding: 10px 0;
+      filter: drop-shadow(0 16px 42px rgba(0, 0, 0, 0.72));
+    }
+    .bg-vid {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center center;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.45s ease;
+      transform: translate3d(0, 0, 0);
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+    }
+    .bg-vid.ready {
+      opacity: 1;
+    }
+    .bg-slot.is-portrait .bg-vid {
       object-fit: contain;
       padding: 10px 0;
       filter: drop-shadow(0 16px 42px rgba(0, 0, 0, 0.72));
@@ -1332,10 +1354,12 @@ const RAW_TV_HOME_HTML = `<!doctype html>
       <div id="bgSlot0" class="bg-slot">
         <img id="bgBlur0" class="bg-blur" alt="" decoding="async" referrerpolicy="no-referrer" />
         <img id="bg0" class="bg-img" alt="" decoding="async" referrerpolicy="no-referrer" />
+        <video id="bgVid0" class="bg-vid" muted autoplay playsinline preload="auto" disablepictureinpicture></video>
       </div>
       <div id="bgSlot1" class="bg-slot">
         <img id="bgBlur1" class="bg-blur" alt="" decoding="async" referrerpolicy="no-referrer" />
         <img id="bg1" class="bg-img" alt="" decoding="async" referrerpolicy="no-referrer" />
+        <video id="bgVid1" class="bg-vid" muted autoplay playsinline preload="auto" disablepictureinpicture></video>
       </div>
       <div class="museum-bezel"></div>
     </div>
@@ -1959,11 +1983,183 @@ async function resolvePhotoPlaceForItem(item) {
   }
 }
 
+const VIDEO_MAX_PLAY_MS = 60000;
+let videoEndTimer = null;
+
+function isVideoItem(item) {
+  return Boolean(item && item.mediaType === "video" && Array.isArray(item.videoUrls) && item.videoUrls.length > 0);
+}
+
+function formatVideoDuration(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  if (!s) return "";
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  return mins + ":" + String(rem).padStart(2, "0");
+}
+
+function stopSlotVideo(slotIdx) {
+  const vid = document.getElementById("bgVid" + slotIdx);
+  if (!vid) return;
+  vid.onplaying = null;
+  vid.ontimeupdate = null;
+  vid.onerror = null;
+  vid.onended = null;
+  vid.classList.remove("ready");
+  try { vid.pause(); } catch {}
+  if (vid.getAttribute("src")) {
+    vid.removeAttribute("src");
+    try { vid.load(); } catch {}
+  }
+}
+
+function stopAllSlotVideos() {
+  clearTimeout(videoEndTimer);
+  videoEndTimer = null;
+  stopSlotVideo(0);
+  stopSlotVideo(1);
+}
+
+function startSlotVideo(slotIdx, item, seq) {
+  clearTimeout(videoEndTimer);
+  videoEndTimer = null;
+  // Always release the other slot's video first so at most one MediaCodec decoder is active on the Onn 4K Plus
+  stopSlotVideo(slotIdx === 0 ? 1 : 0);
+
+  if (!isVideoItem(item) || document.hidden) {
+    stopSlotVideo(slotIdx);
+    return;
+  }
+
+  const vid = document.getElementById("bgVid" + slotIdx);
+  if (!vid) return;
+
+  stopSlotVideo(slotIdx);
+
+  const durSec = typeof item.durationSec === "number" && item.durationSec > 0 ? item.durationSec : 0;
+  const shouldLoop = durSec === 0 || durSec <= Math.round(SHUFFLE_MS / 1000);
+  const urls = item.videoUrls;
+
+  vid.muted = true;
+  vid.defaultMuted = true;
+  vid.playsInline = true;
+  vid.loop = shouldLoop;
+  vid.setAttribute("muted", "");
+  vid.setAttribute("playsinline", "");
+
+  const tryIndex = (idx) => {
+    if (seq !== transitionSeq || document.hidden) {
+      stopSlotVideo(slotIdx);
+      return;
+    }
+    if (idx >= urls.length) {
+      stopSlotVideo(slotIdx);
+      return;
+    }
+    const streamUrl = urls[idx];
+    if (typeof streamUrl !== "string" || streamUrl.indexOf("https://") !== 0) {
+      tryIndex(idx + 1);
+      return;
+    }
+
+    let revealed = false;
+    const revealVideo = () => {
+      if (revealed || seq !== transitionSeq) return;
+      revealed = true;
+      vid.ontimeupdate = null;
+      vid.classList.add("ready");
+    };
+
+    vid.ontimeupdate = () => {
+      if (seq !== transitionSeq) return;
+      if (vid.currentTime > 0.02) revealVideo();
+    };
+    vid.onplaying = () => {
+      if (seq !== transitionSeq) return;
+      if (vid.currentTime > 0.02) {
+        revealVideo();
+      } else {
+        setTimeout(() => {
+          if (seq === transitionSeq && !vid.paused) revealVideo();
+        }, 120);
+      }
+    };
+    vid.onerror = () => {
+      if (seq !== transitionSeq) return;
+      tryIndex(idx + 1);
+    };
+    vid.onended = () => {
+      if (seq !== transitionSeq || vid.loop) return;
+      if (slideshowPaused) {
+        try {
+          vid.currentTime = 0;
+          const rp = vid.play();
+          if (rp && typeof rp.catch === "function") rp.catch(() => {});
+        } catch {}
+        return;
+      }
+      clearTimeout(videoEndTimer);
+      videoEndTimer = setTimeout(() => {
+        if (seq === transitionSeq && !document.hidden && !slideshowPaused) {
+          advanceWallpaper(false);
+        }
+      }, 900);
+    };
+
+    vid.src = streamUrl;
+    if (slideshowPaused) {
+      try { vid.load(); } catch {}
+      return;
+    }
+    try {
+      const p = vid.play();
+      if (p && typeof p.catch === "function") {
+        p.catch((err) => {
+          if (seq !== transitionSeq || slideshowPaused) return;
+          if (err && err.name === "NotAllowedError") {
+            lastPhotoError = "Video autoplay blocked by WebView";
+            stopSlotVideo(slotIdx);
+            return;
+          }
+          tryIndex(idx + 1);
+        });
+      }
+    } catch {
+      tryIndex(idx + 1);
+    }
+  };
+
+  tryIndex(0);
+}
+
+function syncActiveVideoPauseState() {
+  if (activeBgSlot < 0 || !isVideoItem(currentPhotoMeta)) return;
+  const vid = document.getElementById("bgVid" + activeBgSlot);
+  if (!vid) return;
+  if (slideshowPaused) {
+    try { vid.pause(); } catch {}
+  } else if (!document.hidden) {
+    if (vid.getAttribute("src")) {
+      vid.muted = true;
+      vid.defaultMuted = true;
+      try {
+        const p = vid.play();
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      } catch {}
+    } else {
+      startSlotVideo(activeBgSlot, currentPhotoMeta, transitionSeq);
+    }
+  }
+}
+
 function updatePhotoLocation(item) {
   const albumOrLoc = item && typeof item.location === "string" ? item.location.trim() : "";
   const dateLabel = item && typeof item.dateLabel === "string" ? item.dateLabel.trim() : "";
   const resolvedPlace = item && item.base && typeof photoPlaceCache[item.base] === "string"
     ? photoPlaceCache[item.base].trim()
+    : "";
+  const vidTag = isVideoItem(item)
+    ? ("▶ " + (formatVideoDuration(item.durationSec) || "Video"))
     : "";
 
   // Full-Bleed footer caption & Ambient HUD caption
@@ -1992,6 +2188,10 @@ function updatePhotoLocation(item) {
       stampHasPin = false;
       loc = albumOrLoc;
       sub = "";
+    }
+    if (vidTag) {
+      stampSub = stampSub ? (stampSub + " · " + vidTag) : vidTag;
+      sub = sub ? (sub + " · " + vidTag) : vidTag;
     }
   } else if (backdropMode === "museum" && item && item.museum) {
     sub = item.museum;
@@ -2110,8 +2310,8 @@ async function preloadNextInBackground() {
     if (res && backdropMode === targetMode) {
       preloadedItem = res.item;
       preloadedImg = res.img;
-      // Prefetch GPS place name while queued so it appears immediately on crossfade
-      if (res.item && res.item.base) {
+      // Prefetch GPS place name while queued so it appears immediately on crossfade (photos only)
+      if (res.item && res.item.base && !isVideoItem(res.item)) {
         resolvePhotoPlaceForItem(res.item);
       }
     }
@@ -2137,9 +2337,10 @@ function crossfadeToItem(item, decodedRef) {
   }
 
   const useContain = item && item.fit === "contain";
+  const isVid = isVideoItem(item);
 
-  // Start EXIF GPS place lookup immediately if not already cached
-  if (item && item.base) {
+  // Start EXIF GPS place lookup immediately if not already cached (still photos only)
+  if (item && item.base && !isVid) {
     resolvePhotoPlaceForItem(item);
   }
 
@@ -2148,9 +2349,10 @@ function crossfadeToItem(item, decodedRef) {
     if (!isValidImageDims(incoming.naturalWidth, incoming.naturalHeight)) return;
 
     clearTimeout(cleanupTimer);
+    stopSlotVideo(nextSlotIdx);
 
     const isPortrait = Boolean(item && item.portrait) || (backdropMode === "photos" && incoming.naturalHeight > incoming.naturalWidth);
-    const allowDrift = !useContain && !isPortrait && backdropMode !== "museum";
+    const allowDrift = !useContain && !isPortrait && !isVid && backdropMode !== "museum";
 
     incomingSlot.style.transition = "none";
     incomingSlot.style.opacity = "0";
@@ -2174,6 +2376,20 @@ function crossfadeToItem(item, decodedRef) {
       currentPhotoUrl = item.url;
       currentPhotoMeta = item;
       updatePhotoLocation(item);
+
+      // Release outgoing video decoder before starting incoming video (outgoing still <img> holds the crossfade)
+      if (prevSlotIdx >= 0 && prevSlotIdx !== nextSlotIdx) {
+        stopSlotVideo(prevSlotIdx);
+      }
+
+      if (isVid) {
+        startSlotVideo(nextSlotIdx, item, mySeq);
+        const durMs = typeof item.durationSec === "number" && item.durationSec > 0 ? item.durationSec * 1000 : 0;
+        const slideMs = durMs > SHUFFLE_MS ? Math.min(durMs, VIDEO_MAX_PLAY_MS) : SHUFFLE_MS;
+        restartShuffleTimer(slideMs);
+      } else {
+        restartShuffleTimer();
+      }
 
       const wash = document.getElementById("ambientWash");
       if (wash && backdropMode === "photos") {
@@ -2288,15 +2504,24 @@ async function advanceWallpaper(manual) {
   }
 }
 
-function restartShuffleTimer() {
-  if (shuffleTimer) clearInterval(shuffleTimer);
+function restartShuffleTimer(customMs) {
+  if (shuffleTimer) clearTimeout(shuffleTimer);
   if (document.hidden || slideshowPaused) {
     shuffleTimer = null;
     return;
   }
-  const interval = backdropMode === "earth" ? EARTH_SHUFFLE_MS : SHUFFLE_MS;
-  shuffleTimer = setInterval(() => {
-    if (!document.hidden && !slideshowPaused) advanceWallpaper(false);
+  const interval = typeof customMs === "number" && customMs >= 5000
+    ? customMs
+    : (backdropMode === "earth" ? EARTH_SHUFFLE_MS : SHUFFLE_MS);
+  shuffleTimer = setTimeout(() => {
+    shuffleTimer = null;
+    if (!document.hidden && !slideshowPaused) {
+      Promise.resolve(advanceWallpaper(false)).finally(() => {
+        if (!shuffleTimer && !document.hidden && !slideshowPaused) {
+          restartShuffleTimer();
+        }
+      });
+    }
   }, interval);
 }
 
@@ -2327,6 +2552,7 @@ function applyBackdropMode(nextMode, announce) {
   syncWeatherCanvas();
 
   if (changed) {
+    stopAllSlotVideos();
     wallpaperDeck = [];
     photoHistory = [];
     photoHistoryIdx = -1;
@@ -2656,6 +2882,7 @@ async function refreshCloudPrefs(fromSync) {
         if (data.slideshowPaused !== slideshowPaused) {
           slideshowPaused = data.slideshowPaused;
           restartShuffleTimer();
+          syncActiveVideoPauseState();
           if (!wasInitial && fromSync) {
             showToast(slideshowPaused ? "⏸ Slideshow paused" : "▶ Slideshow resumed");
           }
@@ -2761,9 +2988,10 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     hiddenAt = Date.now();
     clearTimeout(ambientIdleTimer);
-    if (shuffleTimer) { clearInterval(shuffleTimer); shuffleTimer = null; }
+    if (shuffleTimer) { clearTimeout(shuffleTimer); shuffleTimer = null; }
     if (planesTimer) { clearInterval(planesTimer); planesTimer = null; }
     if (planesAnimTimer) { clearInterval(planesAnimTimer); planesAnimTimer = null; }
+    stopAllSlotVideos();
     syncWeatherCanvas();
   } else {
     const awayMs = hiddenAt ? Date.now() - hiddenAt : 0;
@@ -2771,8 +2999,13 @@ document.addEventListener("visibilitychange", () => {
     setAmbientMode(false);
     if (awayMs >= 8000) {
       advanceWallpaper(false);
-    } else if (activeBgSlot >= 0 && !preloadedItem) {
-      preloadNextInBackground();
+    } else {
+      if (activeBgSlot >= 0 && isVideoItem(currentPhotoMeta) && !slideshowPaused) {
+        startSlotVideo(activeBgSlot, currentPhotoMeta, transitionSeq);
+      }
+      if (activeBgSlot >= 0 && !preloadedItem) {
+        preloadNextInBackground();
+      }
     }
     restartShuffleTimer();
     restartPlanesTimer();
