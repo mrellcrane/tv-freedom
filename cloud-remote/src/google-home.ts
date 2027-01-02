@@ -393,25 +393,41 @@ export async function handleGoogleOAuthToken(request: Request, env: Env): Promis
 
   // Also support HTTP Basic auth header (Google Home option)
   const auth = request.headers.get("Authorization") || "";
-  if (auth.startsWith("Basic ")) {
+  const hasBasic = auth.startsWith("Basic ");
+  let basicSecretAlt = "";
+  if (hasBasic) {
     try {
       const decoded = atob(auth.slice(6).trim());
       const idx = decoded.indexOf(":");
       if (idx > 0) {
-        clientId = clientId || decodeURIComponent(decoded.slice(0, idx)).trim();
-        clientSecret = clientSecret || decodeURIComponent(decoded.slice(idx + 1)).trim();
+        const rawId = decoded.slice(0, idx);
+        const rawSec = decoded.slice(idx + 1);
+        if (!clientId) clientId = rawId.trim();
+        if (!clientSecret) clientSecret = rawSec.trim();
+        try {
+          basicSecretAlt = decodeURIComponent(rawSec).trim();
+        } catch {
+          // raw Basic auth secret contains literal '%', which is valid
+        }
       }
     } catch {
       // ignore malformed Basic header
     }
   }
 
-  const [idOk, secOk] = await Promise.all([
-    timingSafeEqualStr(clientId, env.GOOGLE_OAUTH_CLIENT_ID.trim()),
-    timingSafeEqualStr(clientSecret, env.GOOGLE_OAUTH_CLIENT_SECRET.trim()),
+  const expId = env.GOOGLE_OAUTH_CLIENT_ID.trim();
+  const expSec = env.GOOGLE_OAUTH_CLIENT_SECRET.trim();
+  const [idOk, secOkRaw, secOkAlt] = await Promise.all([
+    timingSafeEqualStr(clientId, expId),
+    timingSafeEqualStr(clientSecret, expSec),
+    basicSecretAlt ? timingSafeEqualStr(basicSecretAlt, expSec) : Promise.resolve(false),
   ]);
+  const secOk = secOkRaw || secOkAlt;
   if (!idOk || !secOk) {
-    await logHubNote(env, `Google OAuth token: invalid_client (idOk=${idOk}, secOk=${secOk})`);
+    await logHubNote(
+      env,
+      `Google OAuth token: invalid_client (idOk=${idOk}, secOk=${secOk}, gotSecLen=${clientSecret.length}, expSecLen=${expSec.length}, basic=${hasBasic}, keys=${Array.from(params.keys()).join(",")})`
+    );
     return Response.json({ error: "invalid_client" }, { status: 401, headers: noStoreHeaders("application/json") });
   }
 
