@@ -93,18 +93,17 @@ function noStoreHeaders(contentType: string): HeadersInit {
   };
 }
 
-async function mintAuthCode(env: Env, clientId: string, redirectUri: string): Promise<string> {
+async function mintAuthCode(env: Env, clientId: string): Promise<string> {
   const exp = Math.floor(Date.now() / 1000) + AUTH_CODE_TTL_SEC;
   const nonce = randomHex(12);
-  const sig = await hmacHex(`code:${exp}:${nonce}:${clientId}:${redirectUri}`, oauthSigningKey(env));
+  const sig = await hmacHex(`code:${exp}:${nonce}:${clientId}`, oauthSigningKey(env));
   return `tvfc.${exp}.${nonce}.${sig}`;
 }
 
 async function verifyAuthCode(
   env: Env,
   code: string,
-  clientId: string,
-  redirectUri: string
+  clientId: string
 ): Promise<boolean> {
   const parts = code.split(".");
   if (parts.length !== 4 || parts[0] !== "tvfc") return false;
@@ -112,7 +111,7 @@ async function verifyAuthCode(
   const exp = Number(expStr);
   if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return false;
   if (!/^[0-9a-f]{24}$/.test(nonce) || !/^[0-9a-f]{64}$/.test(sig)) return false;
-  const expected = await hmacHex(`code:${expStr}:${nonce}:${clientId}:${redirectUri}`, oauthSigningKey(env));
+  const expected = await hmacHex(`code:${expStr}:${nonce}:${clientId}`, oauthSigningKey(env));
   return timingSafeEqualStr(sig, expected);
 }
 
@@ -245,20 +244,24 @@ export async function handleGoogleOAuthAuthorize(request: Request, env: Env): Pr
     );
   }
 
+  const expectedClientId = env.GOOGLE_OAUTH_CLIENT_ID.trim();
   const url = new URL(request.url);
   if (request.method === "GET") {
-    const clientId = url.searchParams.get("client_id") || "";
+    const clientId = (url.searchParams.get("client_id") || "").trim();
     const redirectUri = url.searchParams.get("redirect_uri") || "";
     const state = url.searchParams.get("state") || "";
     const responseType = url.searchParams.get("response_type") || "";
 
     if (responseType !== "code") {
+      await logHubNote(env, `Google OAuth GET: bad response_type=${responseType}`);
       return new Response("Unsupported response_type", { status: 400, headers: noStoreHeaders("text/plain") });
     }
-    if (!(await timingSafeEqualStr(clientId, env.GOOGLE_OAUTH_CLIENT_ID))) {
+    if (!(await timingSafeEqualStr(clientId, expectedClientId))) {
+      await logHubNote(env, "Google OAuth GET: invalid client_id");
       return new Response("Invalid client_id", { status: 400, headers: noStoreHeaders("text/plain") });
     }
     if (!isAllowedGoogleRedirectUri(redirectUri)) {
+      await logHubNote(env, `Google OAuth GET: disallowed redirect_uri host`);
       return new Response("Invalid redirect_uri", { status: 400, headers: noStoreHeaders("text/plain") });
     }
 
@@ -270,15 +273,17 @@ export async function handleGoogleOAuthAuthorize(request: Request, env: Env): Pr
 
   if (request.method === "POST") {
     const form = await request.formData();
-    const clientId = String(form.get("client_id") || "");
+    const clientId = String(form.get("client_id") || "").trim();
     const redirectUri = String(form.get("redirect_uri") || "");
     const state = String(form.get("state") || "");
     const password = String(form.get("password") || "");
 
-    if (!(await timingSafeEqualStr(clientId, env.GOOGLE_OAUTH_CLIENT_ID))) {
+    if (!(await timingSafeEqualStr(clientId, expectedClientId))) {
+      await logHubNote(env, "Google OAuth POST: invalid client_id");
       return new Response("Invalid client_id", { status: 400, headers: noStoreHeaders("text/plain") });
     }
     if (!isAllowedGoogleRedirectUri(redirectUri)) {
+      await logHubNote(env, "Google OAuth POST: invalid redirect_uri");
       return new Response("Invalid redirect_uri", { status: 400, headers: noStoreHeaders("text/plain") });
     }
 
@@ -312,6 +317,7 @@ export async function handleGoogleOAuthAuthorize(request: Request, env: Env): Pr
 
     const pwOk = await timingSafeEqualStr(password, env.REMOTE_PASSWORD);
     if (!pwOk) {
+      await logHubNote(env, "Google OAuth POST: wrong remote password");
       try {
         await stub.fetch("https://internal/login-guard", {
           method: "POST",
@@ -342,7 +348,8 @@ export async function handleGoogleOAuthAuthorize(request: Request, env: Env): Pr
       // ignore
     }
 
-    const code = await mintAuthCode(env, clientId, redirectUri);
+    const code = await mintAuthCode(env, clientId);
+    await logHubNote(env, "Google OAuth POST: password OK -> redirecting with code");
     const target = new URL(redirectUri);
     target.searchParams.set("code", code);
     if (state) target.searchParams.set("state", state);
@@ -370,6 +377,7 @@ export async function handleGoogleOAuthToken(request: Request, env: Env): Promis
         params.set(k, String(v ?? ""));
       }
     } catch {
+      await logHubNote(env, "Google OAuth token: invalid JSON body");
       return Response.json({ error: "invalid_request" }, { status: 400, headers: noStoreHeaders("application/json") });
     }
   } else {
@@ -380,8 +388,8 @@ export async function handleGoogleOAuthToken(request: Request, env: Env): Promis
     }
   }
 
-  let clientId = params.get("client_id") || "";
-  let clientSecret = params.get("client_secret") || "";
+  let clientId = (params.get("client_id") || "").trim();
+  let clientSecret = (params.get("client_secret") || "").trim();
 
   // Also support HTTP Basic auth header (Google Home option)
   const auth = request.headers.get("Authorization") || "";
@@ -390,8 +398,8 @@ export async function handleGoogleOAuthToken(request: Request, env: Env): Promis
       const decoded = atob(auth.slice(6).trim());
       const idx = decoded.indexOf(":");
       if (idx > 0) {
-        clientId = clientId || decodeURIComponent(decoded.slice(0, idx));
-        clientSecret = clientSecret || decodeURIComponent(decoded.slice(idx + 1));
+        clientId = clientId || decodeURIComponent(decoded.slice(0, idx)).trim();
+        clientSecret = clientSecret || decodeURIComponent(decoded.slice(idx + 1)).trim();
       }
     } catch {
       // ignore malformed Basic header
@@ -399,29 +407,33 @@ export async function handleGoogleOAuthToken(request: Request, env: Env): Promis
   }
 
   const [idOk, secOk] = await Promise.all([
-    timingSafeEqualStr(clientId, env.GOOGLE_OAUTH_CLIENT_ID),
-    timingSafeEqualStr(clientSecret, env.GOOGLE_OAUTH_CLIENT_SECRET),
+    timingSafeEqualStr(clientId, env.GOOGLE_OAUTH_CLIENT_ID.trim()),
+    timingSafeEqualStr(clientSecret, env.GOOGLE_OAUTH_CLIENT_SECRET.trim()),
   ]);
   if (!idOk || !secOk) {
+    await logHubNote(env, `Google OAuth token: invalid_client (idOk=${idOk}, secOk=${secOk})`);
     return Response.json({ error: "invalid_client" }, { status: 401, headers: noStoreHeaders("application/json") });
   }
 
   const grantType = params.get("grant_type") || "";
 
   if (grantType === "authorization_code") {
-    const code = params.get("code") || "";
-    const redirectUri = params.get("redirect_uri") || "";
-    if (!isAllowedGoogleRedirectUri(redirectUri)) {
+    const code = (params.get("code") || "").trim();
+    const redirectUri = (params.get("redirect_uri") || "").trim();
+    if (redirectUri && !isAllowedGoogleRedirectUri(redirectUri)) {
+      await logHubNote(env, "Google OAuth token: invalid redirect_uri on /token");
       return Response.json({ error: "invalid_grant" }, { status: 400, headers: noStoreHeaders("application/json") });
     }
-    const codeOk = await verifyAuthCode(env, code, clientId, redirectUri);
+    const codeOk = await verifyAuthCode(env, code, clientId);
     if (!codeOk) {
+      await logHubNote(env, `Google OAuth token: invalid_grant (code verification failed, hasRedirect=${Boolean(redirectUri)})`);
       return Response.json({ error: "invalid_grant" }, { status: 400, headers: noStoreHeaders("application/json") });
     }
     const [accessToken, refreshToken] = await Promise.all([
       mintOpaqueToken(env, "access", ACCESS_TOKEN_TTL_SEC),
       mintOpaqueToken(env, "refresh", REFRESH_TOKEN_TTL_SEC),
     ]);
+    await logHubNote(env, "Google OAuth token: issued access + refresh tokens");
     return Response.json(
       {
         token_type: "Bearer",
@@ -434,9 +446,10 @@ export async function handleGoogleOAuthToken(request: Request, env: Env): Promis
   }
 
   if (grantType === "refresh_token") {
-    const refreshToken = params.get("refresh_token") || "";
+    const refreshToken = (params.get("refresh_token") || "").trim();
     const valid = await verifyOpaqueToken(env, refreshToken, "refresh");
     if (!valid) {
+      await logHubNote(env, "Google OAuth token: invalid refresh_token");
       return Response.json({ error: "invalid_grant" }, { status: 400, headers: noStoreHeaders("application/json") });
     }
     const accessToken = await mintOpaqueToken(env, "access", ACCESS_TOKEN_TTL_SEC);
@@ -450,6 +463,7 @@ export async function handleGoogleOAuthToken(request: Request, env: Env): Promis
     );
   }
 
+  await logHubNote(env, `Google OAuth token: unsupported grant_type=${grantType}`);
   return Response.json(
     { error: "unsupported_grant_type" },
     { status: 400, headers: noStoreHeaders("application/json") }
@@ -1157,11 +1171,13 @@ export async function handleGoogleFulfillment(
 
   const auth = request.headers.get("Authorization") || "";
   if (!auth.startsWith("Bearer ")) {
+    await logHubNote(env, "Google Home fulfillment: 401 missing Bearer token");
     return Response.json({ error: "unauthorized" }, { status: 401, headers: noStoreHeaders("application/json") });
   }
   const token = auth.slice(7).trim();
   const valid = await verifyOpaqueToken(env, token, "access");
   if (!valid) {
+    await logHubNote(env, "Google Home fulfillment: 401 invalid/expired token");
     return Response.json({ error: "invalid_token" }, { status: 401, headers: noStoreHeaders("application/json") });
   }
 
@@ -1175,6 +1191,7 @@ export async function handleGoogleFulfillment(
   try {
     body = (await request.json()) as typeof body;
   } catch {
+    await logHubNote(env, "Google Home fulfillment: 400 invalid JSON");
     return Response.json({ error: "invalid_json" }, { status: 400, headers: noStoreHeaders("application/json") });
   }
 
@@ -1182,33 +1199,43 @@ export async function handleGoogleFulfillment(
   const input = Array.isArray(body.inputs) ? body.inputs[0] : undefined;
   const intent = String(input?.intent || "");
 
-  if (intent === "action.devices.SYNC") {
-    const out = await handleSync(requestId, env);
-    return Response.json(out, { headers: noStoreHeaders("application/json") });
-  }
+  try {
+    if (intent === "action.devices.SYNC") {
+      const out = await handleSync(requestId, env);
+      return Response.json(out, { headers: noStoreHeaders("application/json") });
+    }
 
-  if (intent === "action.devices.QUERY") {
-    const devs = (input?.payload?.devices as Array<{ id?: string }>) || [];
-    const out = await handleQuery(requestId, env, devs);
-    return Response.json(out, { headers: noStoreHeaders("application/json") });
-  }
+    if (intent === "action.devices.QUERY") {
+      const devs = (input?.payload?.devices as Array<{ id?: string }>) || [];
+      const out = await handleQuery(requestId, env, devs);
+      return Response.json(out, { headers: noStoreHeaders("application/json") });
+    }
 
-  if (intent === "action.devices.EXECUTE") {
-    const cmds = (input?.payload?.commands as Array<{
-      devices?: Array<{ id?: string }>;
-      execution?: Array<{ command?: string; params?: Record<string, unknown> }>;
-    }>) || [];
-    const out = await handleExecute(requestId, env, cmds, ctx);
-    return Response.json(out, { headers: noStoreHeaders("application/json") });
-  }
+    if (intent === "action.devices.EXECUTE") {
+      const cmds = (input?.payload?.commands as Array<{
+        devices?: Array<{ id?: string }>;
+        execution?: Array<{ command?: string; params?: Record<string, unknown> }>;
+      }>) || [];
+      const out = await handleExecute(requestId, env, cmds, ctx);
+      return Response.json(out, { headers: noStoreHeaders("application/json") });
+    }
 
-  if (intent === "action.devices.DISCONNECT") {
-    await logHubNote(env, "Google Home account unlinked (DISCONNECT)");
-    return Response.json({}, { headers: noStoreHeaders("application/json") });
-  }
+    if (intent === "action.devices.DISCONNECT") {
+      await logHubNote(env, "Google Home account unlinked (DISCONNECT)");
+      return Response.json({}, { headers: noStoreHeaders("application/json") });
+    }
 
-  return Response.json(
-    { requestId, payload: { errorCode: "notSupported" } },
-    { status: 400, headers: noStoreHeaders("application/json") }
-  );
+    await logHubNote(env, `Google Home fulfillment: unsupported intent=${intent}`);
+    return Response.json(
+      { requestId, payload: { errorCode: "notSupported" } },
+      { status: 400, headers: noStoreHeaders("application/json") }
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    await logHubNote(env, `Google Home fulfillment error (${intent}): ${msg.slice(0, 120)}`);
+    return Response.json(
+      { requestId, payload: { errorCode: "hardError" } },
+      { status: 500, headers: noStoreHeaders("application/json") }
+    );
+  }
 }
