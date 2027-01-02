@@ -603,6 +603,46 @@ export function renderAppHtml(authenticated: boolean): string {
     .row { display: flex; gap: 8px; align-items: center; }
     .row > * { flex: 1; }
     .btn-sm { height: 36px; padding: 0 12px; font-size: 13px; border-radius: 10px; flex: 0 0 auto !important; }
+    .jf-list { display: flex; flex-direction: column; gap: 8px; }
+    .jf-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 14px;
+      background: #141c2f;
+      border: 1px solid rgba(51, 65, 85, 0.7);
+      text-align: left;
+      width: 100%;
+    }
+    .jf-item:active { background: #1e293b; }
+    .jf-item-meta { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+    .jf-item-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .jf-item-sub {
+      font-size: 12px;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .jf-play-pill {
+      flex: 0 0 auto;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: rgba(124, 58, 237, 0.25);
+      border: 1px solid rgba(139, 92, 246, 0.6);
+      color: #ddd6fe;
+      font-size: 12px;
+      font-weight: 700;
+    }
   </style>
 </head>
 <body>
@@ -626,6 +666,7 @@ export function renderAppHtml(authenticated: boolean): string {
           <span id="lgPill" class="pill"><span class="dot"></span>LG: …</span>
         </div>
         <div style="display:flex;gap:6px;">
+          <button id="jfBtn" class="icon-btn" title="Play on Jellyfin" onclick="openJellyfinModal()">🎬</button>
           <button id="sleepBtn" class="icon-btn" title="Sleep Timer" onclick="openSleepModal()">🌙</button>
           <button class="icon-btn" title="Refresh" onclick="refreshAll()">↻</button>
           <button class="icon-btn" title="Settings" onclick="openSettings()">⚙</button>
@@ -655,7 +696,10 @@ export function renderAppHtml(authenticated: boolean): string {
       <div>
         <div class="section-head" style="margin-bottom:6px;">
           <span class="section-title">Apps</span>
-          <button class="ghost" style="font-size:12px;padding:2px 6px;" onclick="openSettings()">Edit</button>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button class="btn-sm" style="height:26px;padding:0 10px;font-size:12px;background:rgba(124,58,237,0.22);border-color:rgba(139,92,246,0.55);color:#ddd6fe;" onclick="openJellyfinModal()">🎬 Play Jellyfin</button>
+            <button class="ghost" style="font-size:12px;padding:2px 6px;" onclick="openSettings()">Edit</button>
+          </div>
         </div>
         <div id="appsGrid" class="apps-grid"></div>
       </div>
@@ -722,6 +766,43 @@ export function renderAppHtml(authenticated: boolean): string {
         <button type="button" class="kbd-btn" title="Backspace" onclick="sendTvBackspace()">⌫</button>
         <button type="button" class="kbd-btn" title="Clear TV text box" onclick="sendTvClear()">✕</button>
       </form>
+    </div>
+  </div>
+
+  <!-- Jellyfin Quick Play Sheet -->
+  <div id="jellyfinModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeJellyfinModal()">
+    <div class="modal">
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <h2>🎬 Play on Jellyfin</h2>
+        <button class="btn-sm" onclick="closeJellyfinModal()">Done</button>
+      </div>
+
+      <div class="setting-block">
+        <form class="row" onsubmit="searchJellyfinUi(event)">
+          <input id="jfSearchInput" type="search" placeholder="Search movie or show (e.g. Silo)…" autocomplete="off" enterkeyhint="search" />
+          <button type="submit" class="btn-sm primary">Search</button>
+        </form>
+        <div class="row" style="margin-top:2px;">
+          <button class="primary" style="height:40px;background:#7c3aed;border-color:#8b5cf6;" onclick="playJellyfinOnTv({ resume: true }, 'Continue Watching')">▶ Resume Latest</button>
+          <button class="btn-sm" style="height:40px;" onclick="loadJellyfinHome(true)">↻ Refresh</button>
+        </div>
+        <div id="jfStatusText" class="small">Wakes TV, opens Jellyfin on the Onn 4K Plus, and starts playing directly.</div>
+      </div>
+
+      <div id="jfSearchBlock" class="setting-block hidden">
+        <h3>Search Results</h3>
+        <div id="jfSearchList" class="jf-list"></div>
+      </div>
+
+      <div id="jfResumeBlock" class="setting-block hidden">
+        <h3>Continue Watching</h3>
+        <div id="jfResumeList" class="jf-list"></div>
+      </div>
+
+      <div id="jfNextUpBlock" class="setting-block hidden">
+        <h3>Next Up</h3>
+        <div id="jfNextUpList" class="jf-list"></div>
+      </div>
     </div>
   </div>
 
@@ -2042,6 +2123,155 @@ function bindResumeHandlers() {
   window.addEventListener("online", () => {
     handleAppResume(true);
   });
+}
+
+let jfLoadedOnce = false;
+let jfBusy = false;
+
+function openJellyfinModal() {
+  haptic();
+  document.getElementById("jellyfinModal").classList.remove("hidden");
+  loadJellyfinHome(!jfLoadedOnce);
+}
+
+function closeJellyfinModal() {
+  document.getElementById("jellyfinModal").classList.add("hidden");
+}
+
+function renderJfItems(containerId, blockId, items) {
+  const block = document.getElementById(blockId);
+  const list = document.getElementById(containerId);
+  list.textContent = "";
+  if (!Array.isArray(items) || items.length === 0) {
+    block.classList.add("hidden");
+    return;
+  }
+  block.classList.remove("hidden");
+  for (const item of items) {
+    const btn = document.createElement("button");
+    btn.className = "jf-item";
+    const meta = document.createElement("div");
+    meta.className = "jf-item-meta";
+    const title = document.createElement("div");
+    title.className = "jf-item-title";
+    title.textContent = item.type === "Episode" && item.seriesName
+      ? item.seriesName
+      : (item.name || "Untitled");
+    const sub = document.createElement("div");
+    sub.className = "jf-item-sub";
+    const bits = [];
+    if (item.type === "Episode") {
+      if (typeof item.seasonNumber === "number" && typeof item.episodeNumber === "number") {
+        bits.push("S" + item.seasonNumber + "E" + item.episodeNumber);
+      }
+      if (item.name) bits.push(item.name);
+    } else if (item.subtitle) {
+      bits.push(item.subtitle);
+    }
+    if (typeof item.progressPct === "number" && item.progressPct > 0) {
+      bits.push(item.progressPct + "%");
+    }
+    sub.textContent = bits.join(" · ") || item.type || "";
+
+    meta.appendChild(title);
+    meta.appendChild(sub);
+
+    const pill = document.createElement("span");
+    pill.className = "jf-play-pill";
+    pill.textContent = item.progressPct ? "▶ Resume" : "▶ Play";
+
+    btn.appendChild(meta);
+    btn.appendChild(pill);
+    btn.onclick = () => playJellyfinOnTv({ itemId: item.id }, title.textContent);
+    list.appendChild(btn);
+  }
+}
+
+async function loadJellyfinHome(force = false) {
+  const statusEl = document.getElementById("jfStatusText");
+  if (!force && jfLoadedOnce) return;
+  statusEl.textContent = "Loading your Jellyfin library…";
+  try {
+    const r = await api("/api/jellyfin/home");
+    if (!r.ok) {
+      statusEl.textContent = r.error || "Could not reach Jellyfin.";
+      return;
+    }
+    jfLoadedOnce = true;
+    if (!r.configured) {
+      statusEl.textContent = "Set JELLYFIN_URL and JELLYFIN_API_KEY secrets in Cloudflare Workers to enable Jellyfin Quick Play.";
+      renderJfItems("jfResumeList", "jfResumeBlock", []);
+      renderJfItems("jfNextUpList", "jfNextUpBlock", []);
+      return;
+    }
+    const sessText = r.activeSession
+      ? "TV session ready (" + r.activeSession.deviceName + ")"
+      : "Will wake TV & open Jellyfin automatically";
+    statusEl.textContent = sessText;
+    renderJfItems("jfResumeList", "jfResumeBlock", r.resume || []);
+    renderJfItems("jfNextUpList", "jfNextUpBlock", r.nextUp || []);
+  } catch (err) {
+    statusEl.textContent = err.message || String(err);
+  }
+}
+
+async function searchJellyfinUi(ev) {
+  if (ev) ev.preventDefault();
+  const input = document.getElementById("jfSearchInput");
+  const q = (input.value || "").trim();
+  const statusEl = document.getElementById("jfStatusText");
+  if (!q) {
+    document.getElementById("jfSearchBlock").classList.add("hidden");
+    return;
+  }
+  haptic();
+  statusEl.textContent = 'Searching Jellyfin for "' + q + '"…';
+  try {
+    const r = await api("/api/jellyfin/search?q=" + encodeURIComponent(q));
+    if (!r.ok) {
+      statusEl.textContent = r.error || "Search failed";
+      return;
+    }
+    const items = r.items || [];
+    renderJfItems("jfSearchList", "jfSearchBlock", items);
+    statusEl.textContent = items.length > 0
+      ? "Found " + items.length + " match" + (items.length === 1 ? "" : "es") + " — tap any title to play on TV."
+      : 'No matches for "' + q + '".';
+  } catch (err) {
+    statusEl.textContent = err.message || String(err);
+  }
+}
+
+async function playJellyfinOnTv(payload, label) {
+  if (jfBusy) return;
+  jfBusy = true;
+  haptic();
+  const statusEl = document.getElementById("jfStatusText");
+  const niceLabel = label || payload.query || "Jellyfin";
+  statusEl.textContent = "Starting " + niceLabel + " on Living Room TV…";
+  showToast("Starting " + niceLabel + "…");
+  try {
+    const r = await api("/api/jellyfin/play", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (!r.ok) {
+      const msg = r.error || "Failed to start Jellyfin playback";
+      statusEl.textContent = msg;
+      showToast(msg, true);
+      return;
+    }
+    const playingName = r.item?.subtitle || r.item?.name || niceLabel;
+    statusEl.textContent = "Playing: " + playingName;
+    showToast("Playing " + playingName);
+    closeJellyfinModal();
+  } catch (err) {
+    const msg = err.message || String(err);
+    statusEl.textContent = msg;
+    showToast(msg, true);
+  } finally {
+    jfBusy = false;
+  }
 }
 
 function bootRemote() {

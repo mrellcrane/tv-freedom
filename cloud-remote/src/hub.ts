@@ -1,6 +1,14 @@
 import { DurableObject } from "cloudflare:workers";
 import { BackdropMode } from "./backdrops";
 import { isValidGooglePhotosUrl } from "./google-photos";
+import {
+  findActiveTvSession,
+  getJellyfinConfig,
+  getJellyfinHome,
+  playItemOnSession,
+  resolvePlayTarget,
+  searchJellyfin,
+} from "./jellyfin";
 import { TV_HOME_UPDATED, TV_HOME_VERSION } from "./tv-home";
 
 export interface AppShortcut {
@@ -33,6 +41,11 @@ export interface Env {
   DEVICE_TOKEN: string;
   SESSION_SECRET: string;
   DIAG_TOKEN?: string;
+  JELLYFIN_URL?: string;
+  JELLYFIN_API_KEY?: string;
+  JELLYFIN_USER_ID?: string;
+  GOOGLE_OAUTH_CLIENT_ID?: string;
+  GOOGLE_OAUTH_CLIENT_SECRET?: string;
 }
 
 const DEFAULT_APPS: AppShortcut[] = [
@@ -481,6 +494,82 @@ export class TvHub extends DurableObject<Env> {
     return { ...sw, wokeTv: true, rttMs: Date.now() - t0 };
   }
 
+  /**
+   * Resolves a Jellyfin movie/episode (via query, itemId, or resume), wakes/switches TV to Onn,
+   * launches Jellyfin for Android TV, waits for its active remote-control session, and starts playback.
+   */
+  private async handleJellyfinSmartPlay(req: {
+    resume?: boolean;
+    itemId?: string;
+    query?: string;
+    startPositionTicks?: number;
+  }): Promise<Record<string, unknown>> {
+    const t0 = Date.now();
+    const jfCfg = getJellyfinConfig(this.env);
+    if (!jfCfg) {
+      return { ok: false, error: "Jellyfin is not configured yet (set JELLYFIN_URL and JELLYFIN_API_KEY in Cloudflare)" };
+    }
+
+    const target = await resolvePlayTarget(jfCfg, req);
+    if (!target.ok) {
+      return { ok: false, error: target.error };
+    }
+
+    const hadSessionBefore = await findActiveTvSession(jfCfg);
+    const launchRes = await this.handleSmartLaunchApp("org.jellyfin.androidtv");
+    if (!launchRes.ok) {
+      return { ok: false, error: String(launchRes.error || "Failed to launch Jellyfin on Onn") };
+    }
+
+    let session = hadSessionBefore;
+    if (session) {
+      // Give Jellyfin a brief moment to come to foreground if another app was open
+      await this.delay(450);
+      const fresh = await findActiveTvSession(jfCfg);
+      if (fresh) session = fresh;
+    }
+
+    if (!session) {
+      // Poll Jellyfin /Sessions while Android TV app boots and connects its WebSocket
+      for (let i = 0; i < 20; i++) {
+        await this.delay(600);
+        const found = await findActiveTvSession(jfCfg);
+        if (found) {
+          session = found;
+          break;
+        }
+      }
+    }
+
+    if (!session) {
+      await this.appendCloudLog(`Jellyfin Play: opened app, timed out waiting for TV session (${target.item.name})`);
+      return {
+        ok: false,
+        openedApp: true,
+        item: target.item,
+        error: "Opened Jellyfin on TV, but its remote session did not register in time. Make sure you're signed in to Jellyfin on the Onn.",
+      };
+    }
+
+    const playRes = await playItemOnSession(jfCfg, session.id, target.item.id, target.startPositionTicks);
+    if (!playRes.ok) {
+      await this.appendCloudLog(`Jellyfin Play failed: ${playRes.error}`);
+      return { ok: false, error: playRes.error, item: target.item };
+    }
+
+    const label = target.item.subtitle ? `${target.item.subtitle}` : target.item.name;
+    await this.appendCloudLog(`Jellyfin Play: ${label} (${session.deviceName})`);
+    return {
+      ok: true,
+      item: target.item,
+      resumed: Boolean(target.startPositionTicks),
+      session: { client: session.client, deviceName: session.deviceName },
+      wokeTv: Boolean(launchRes.wokeTv),
+      switchedInput: Boolean(launchRes.switchedInput),
+      rttMs: Date.now() - t0,
+    };
+  }
+
   private getOnnSocket(): WebSocket | null {
     const sockets = this.ctx.getWebSockets("onn");
     return sockets.length > 0 ? sockets[sockets.length - 1] : null;
@@ -854,8 +943,78 @@ export class TvHub extends DurableObject<Env> {
         heartbeatAgeSec: s.heartbeatAgeSec,
         inputs: s.inputs,
         volume: s.volume,
+        integrations: {
+          jellyfinConfigured: Boolean(getJellyfinConfig(this.env)),
+          googleHomeConfigured: Boolean(
+            this.env.GOOGLE_OAUTH_CLIENT_ID && this.env.GOOGLE_OAUTH_CLIENT_SECRET
+          ),
+        },
         logs: s.logs,
       });
+    }
+
+    // Internal cloud log append (called by Worker entrypoint / Google Home handler)
+    if (request.method === "POST" && path === "/cloud-log") {
+      let body: { message?: string };
+      try {
+        body = (await request.json()) as { message?: string };
+      } catch {
+        return Response.json({ ok: false }, { status: 400 });
+      }
+      const msg = String(body.message || "").replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200);
+      if (msg) await this.appendCloudLog(msg);
+      return Response.json({ ok: true });
+    }
+
+    // 3b. Jellyfin 12.4 Quick Play & Search endpoints
+    if (request.method === "GET" && path === "/api/jellyfin/home") {
+      const jfCfg = getJellyfinConfig(this.env);
+      if (!jfCfg) {
+        return Response.json({ ok: true, configured: false, resume: [], nextUp: [], activeSession: null });
+      }
+      const home = await getJellyfinHome(jfCfg);
+      if (!home.ok) {
+        return Response.json({ ok: false, configured: true, error: home.error }, { status: 502 });
+      }
+      return Response.json({
+        ok: true,
+        configured: true,
+        resume: home.resume,
+        nextUp: home.nextUp,
+        activeSession: home.activeSession,
+      });
+    }
+
+    if (request.method === "GET" && path === "/api/jellyfin/search") {
+      const jfCfg = getJellyfinConfig(this.env);
+      if (!jfCfg) {
+        return Response.json({ ok: false, configured: false, error: "Jellyfin not configured" }, { status: 503 });
+      }
+      const q = (url.searchParams.get("q") || "").trim();
+      const res = await searchJellyfin(jfCfg, q, 15);
+      if (!res.ok) {
+        return Response.json({ ok: false, error: res.error }, { status: 502 });
+      }
+      return Response.json({ ok: true, items: res.items });
+    }
+
+    if (request.method === "POST" && path === "/api/jellyfin/play") {
+      let body: { resume?: boolean; itemId?: string; query?: string; startPositionTicks?: number };
+      try {
+        body = (await request.json()) as typeof body;
+      } catch {
+        return Response.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
+      }
+      const res = await this.handleJellyfinSmartPlay({
+        resume: Boolean(body.resume),
+        itemId: typeof body.itemId === "string" ? body.itemId.trim() : undefined,
+        query: typeof body.query === "string" ? body.query.trim() : undefined,
+        startPositionTicks:
+          typeof body.startPositionTicks === "number" && Number.isFinite(body.startPositionTicks)
+            ? body.startPositionTicks
+            : undefined,
+      });
+      return Response.json(res, { status: res.ok ? 200 : 502 });
     }
 
     if (request.method === "GET" && path === "/api/screenshot") {

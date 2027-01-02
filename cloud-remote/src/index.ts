@@ -1,4 +1,9 @@
 import { clearSessionCookie, createSessionCookie, deriveScopedToken, timingSafeEqualStr, verifySession } from "./auth";
+import {
+  handleGoogleFulfillment,
+  handleGoogleOAuthAuthorize,
+  handleGoogleOAuthToken,
+} from "./google-home";
 import { getGooglePhotosFeed, resolvePhotoPlace } from "./google-photos";
 import { Env, TvHub } from "./hub";
 import { getOverheadPlanes } from "./planes";
@@ -59,10 +64,21 @@ function formatRetryMessage(retryAfterSec: number): string {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
     const isHttps = url.protocol === "https:";
+
+    // Google Home Cloud-to-Cloud OAuth 2.0 & Smart Home Fulfillment
+    if (path === "/google/oauth/authorize") {
+      return handleGoogleOAuthAuthorize(request, env);
+    }
+    if (path === "/google/oauth/token") {
+      return handleGoogleOAuthToken(request, env);
+    }
+    if (path === "/google/fulfillment") {
+      return handleGoogleFulfillment(request, env, ctx);
+    }
 
     // Static PWA assets (no sensitive data)
     if (request.method === "GET" && path === "/manifest.json") {
@@ -427,6 +443,30 @@ export default {
       return new Response(resp.body, {
         status: resp.status,
         headers: outHeaders,
+      });
+    }
+
+    // Jellyfin quick-play & search endpoints (iPhone session cookie OR Bearer REMOTE_PASSWORD for Siri Shortcuts)
+    if (path.startsWith("/api/jellyfin/")) {
+      let authed = await verifySession(request, env.SESSION_SECRET);
+      if (!authed && env.REMOTE_PASSWORD) {
+        const auth = request.headers.get("Authorization") || "";
+        if (auth.startsWith("Bearer ")) {
+          const tok = auth.slice(7).trim();
+          if (tok) authed = await timingSafeEqualStr(tok, env.REMOTE_PASSWORD);
+        }
+      }
+      if (!authed) {
+        return Response.json(
+          { ok: false, error: "Unauthorized" },
+          { status: 401, headers: securityHeaders("application/json") }
+        );
+      }
+      const stub = env.TV_HUB.get(env.TV_HUB.idFromName("living-room"));
+      const resp = await stub.fetch(request);
+      return new Response(resp.body, {
+        status: resp.status,
+        headers: securityHeaders("application/json"),
       });
     }
 
